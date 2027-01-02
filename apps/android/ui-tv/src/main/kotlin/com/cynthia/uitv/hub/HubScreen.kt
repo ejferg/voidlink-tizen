@@ -260,7 +260,7 @@ fun CynthiaHubScreen(
         ) {
             // Streamlined Single-Row Top Header Bar (Option B):
             // Top-Left: ONE single unified Console Host Pill (no brand pill, no Local LAN pill, no adjacent ⋯ button)
-            // Top-Right: Refresh, Add Host, Settings
+            // Top-Right: + Add Host, Refresh, Settings
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -317,23 +317,9 @@ fun CynthiaHubScreen(
 
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     OneUiPillActionButton(
-                        label = "Refresh",
-                        icon = CynthiaIcon.REFRESH,
-                        modifier = Modifier
-                            .focusRequester(refreshRequester)
-                            .then(headerDownModifier)
-                            .onFocusChanged {
-                                if (it.isFocused) {
-                                    homeFocusZone = HomeFocusZone.HEADER_ACTION
-                                    focusedApp = null
-                                }
-                            },
-                        onClick = callbacks.onRefreshHosts,
-                    )
-                    OneUiPillActionButton(
                         label = "Add Host",
                         icon = CynthiaIcon.PLUS,
-                        primary = true,
+                        primary = state.hosts.isEmpty(),
                         modifier = Modifier
                             .focusRequester(addHostRequester)
                             .then(headerDownModifier)
@@ -347,6 +333,20 @@ fun CynthiaHubScreen(
                             lastOpener = ModalOpener.ADD_HOST_BTN
                             callbacks.onAddHost()
                         },
+                    )
+                    OneUiPillActionButton(
+                        label = "Refresh",
+                        icon = CynthiaIcon.REFRESH,
+                        modifier = Modifier
+                            .focusRequester(refreshRequester)
+                            .then(headerDownModifier)
+                            .onFocusChanged {
+                                if (it.isFocused) {
+                                    homeFocusZone = HomeFocusZone.HEADER_ACTION
+                                    focusedApp = null
+                                }
+                            },
+                        onClick = callbacks.onRefreshHosts,
                     )
                     OneUiPillActionButton(
                         label = "Settings",
