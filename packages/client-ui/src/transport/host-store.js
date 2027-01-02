@@ -71,7 +71,7 @@ export function normalizeHostProfile(candidate) {
       typeof candidate.name === "string" && candidate.name.trim()
         ? candidate.name.trim().slice(0, 96)
         : "Vibepollo (" + baseUrl.replace(/^https?:\/\//i, "") + ")";
-    return {
+    const profile = {
       id: id,
       backend: BACKENDS.VIBEPOLLO_NATIVE,
       name: name,
@@ -79,6 +79,10 @@ export function normalizeHostProfile(candidate) {
       apiToken: extractToken(candidate),
       clientUuid: typeof candidate.clientUuid === "string" ? candidate.clientUuid.trim() : "",
     };
+    if (typeof candidate.macAddress === "string" && candidate.macAddress.trim()) {
+      profile.macAddress = candidate.macAddress.trim();
+    }
+    return profile;
   }
 
   const host = String(candidate.host || "").trim();
@@ -118,8 +122,33 @@ export function createHostStore(storage, options) {
     typeof opts.storageKey === "string" && opts.storageKey.trim()
       ? opts.storageKey.trim()
       : HOSTS_STORAGE_KEY;
+  const selectedKey = primaryKey + ":selected";
   const backing = storage || (typeof window !== "undefined" ? window.localStorage : null);
   let hosts = [];
+  let selectedHostId = "";
+
+  function loadSelectedHostId() {
+    if (!backing) return "";
+    try {
+      const raw = backing.getItem(selectedKey);
+      return typeof raw === "string" ? raw.trim() : "";
+    } catch (_err) {
+      return "";
+    }
+  }
+
+  function saveSelectedHostId(id) {
+    selectedHostId = typeof id === "string" ? id.trim() : "";
+    try {
+      if (backing) {
+        if (selectedHostId) {
+          backing.setItem(selectedKey, selectedHostId);
+        } else {
+          backing.removeItem(selectedKey);
+        }
+      }
+    } catch (_err) {}
+  }
 
   function save() {
     try {
@@ -247,9 +276,15 @@ export function createHostStore(storage, options) {
         if (!norm.clientUuid && existing.clientUuid) {
           norm.clientUuid = existing.clientUuid;
         }
+        if (!norm.macAddress && existing.macAddress && !opts.clearMacAddress) {
+          norm.macAddress = existing.macAddress;
+        }
       } else if (norm.backend === BACKENDS.WS_GATEWAY && existing.backend === BACKENDS.WS_GATEWAY) {
-        if (!norm.clientId && existing.clientId) norm.clientId = existing.clientId;
-        if (!norm.clientSecret && existing.clientSecret) norm.clientSecret = existing.clientSecret;
+        if (!norm.clientId && existing.clientId && !opts.clearToken) norm.clientId = existing.clientId;
+        if (!norm.clientSecret && existing.clientSecret && !opts.clearToken) norm.clientSecret = existing.clientSecret;
+        if (!norm.macAddress && existing.macAddress && !opts.clearMacAddress) {
+          norm.macAddress = existing.macAddress;
+        }
       }
       hosts[idx] = norm;
     } else {
@@ -265,12 +300,32 @@ export function createHostStore(storage, options) {
     });
     if (idx < 0) return false;
     hosts.splice(idx, 1);
+    if (selectedHostId === String(id)) {
+      saveSelectedHostId(hosts.length > 0 ? hosts[0].id : "");
+    }
     save();
     return true;
   }
 
+  function getSelectedHostId() {
+    if (selectedHostId && hosts.some(function (h) { return h.id === selectedHostId; })) {
+      return selectedHostId;
+    }
+    const stored = loadSelectedHostId();
+    if (stored && hosts.some(function (h) { return h.id === stored; })) {
+      selectedHostId = stored;
+      return stored;
+    }
+    return hosts.length > 0 ? hosts[0].id : "";
+  }
+
+  function setSelectedHostId(id) {
+    saveSelectedHostId(id || "");
+  }
+
   // Hydrate immediately on creation so stored hosts & tokens are always loaded.
   load();
+  selectedHostId = loadSelectedHostId();
 
   return {
     load: load,
@@ -278,5 +333,7 @@ export function createHostStore(storage, options) {
     find: find,
     upsert: upsert,
     remove: remove,
+    getSelectedHostId: getSelectedHostId,
+    setSelectedHostId: setSelectedHostId,
   };
 }

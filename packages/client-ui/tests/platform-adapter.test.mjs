@@ -18,10 +18,32 @@ describe("@cynthia/client-ui shared shell markup & chrome79/chrome80 CSS invaria
     });
     assert.ok(tizenHtml.includes('id="video"'));
     assert.ok(tizenHtml.includes('id="home-screen"'));
+    assert.ok(tizenHtml.includes('id="home-dashboard-screen"'));
+    assert.ok(tizenHtml.includes('id="home-host-pill"'));
+    assert.ok(tizenHtml.includes('id="host-menu-dialog"'));
+    assert.ok(tizenHtml.includes('id="switch-host-dialog"'));
+    assert.ok(tizenHtml.includes('id="quick-launch-strip"'));
+    assert.ok(tizenHtml.includes('id="games-poster-grid"'));
     assert.ok(tizenHtml.includes('id="radial-menu"'));
     assert.ok(tizenHtml.includes('id="exit-app-dialog"'));
     assert.ok(tizenHtml.includes('aria-label="Cynthia-Tizen"'));
     assert.ok(tizenHtml.includes("Exit Cynthia?"));
+
+    // Legacy two-step Hosts -> Applications views and separate Online pill must be removed
+    assert.equal(tizenHtml.includes('id="gateway-screen"'), false);
+    assert.equal(tizenHtml.includes('id="applications-screen"'), false);
+    assert.equal(tizenHtml.includes('id="apps-host-status"'), false);
+
+    // Top-right header pills strictly ordered: + Add Host -> Refresh -> Settings
+    const addIdx = tizenHtml.indexOf('id="top-add-host-btn"');
+    const refreshIdx = tizenHtml.indexOf('id="top-refresh-btn"');
+    const settingsIdx = tizenHtml.indexOf('id="settings-button"');
+    assert.ok(addIdx > 0 && refreshIdx > addIdx && settingsIdx > refreshIdx, "Header pills must be ordered Add Host -> Refresh -> Settings");
+
+    // Inline Crescent-Play SVG emblems must have unique scoped gradient IDs
+    const gradIds = Array.from(tizenHtml.matchAll(/id="(cynthia-crescent-grad-[^"]+)"/g)).map((m) => m[1]);
+    assert.ok(gradIds.length >= 3, "Expected scoped Crescent-Play SVG emblems");
+    assert.equal(new Set(gradIds).size, gradIds.length, "Crescent-Play SVG gradient IDs must be unique");
 
     const webosHtml = renderAppShellMarkup({
       appName: "Cynthia-webOS",

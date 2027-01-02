@@ -23,7 +23,9 @@ export {
 } from "./remote-guard.js";
 
 export {
+  MODAL_SCOPE_IDS,
   ROW_TOLERANCE_PX,
+  activeModalRoot,
   activeScopeRoot,
   buildVisualRows,
   clearGamepadFocusClass,

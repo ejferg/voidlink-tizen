@@ -49,6 +49,11 @@ import {
   createRemapperModal,
   createCynthiaToolbox,
   ensureAppShellMounted,
+  normalizeLegacyHomeRoute,
+  partitionAppLibrary,
+  resolveAppCapabilityTag,
+  resolveContextualHints,
+  resolveHostStatusPresentation,
   updatePickerTriggerLabel,
 } from "./cynthia-ui/index.js";
 import { hydrateDataIcons, renderIcon } from "./ui/icons.js";
@@ -110,6 +115,16 @@ function updateSliderTrackFill(sliderEl) {
     "%, #1A2140 100%)";
 }
 
+function getQuickLaunchIconName(app) {
+  const titleLower = String((app && app.title) || "").trim().toLowerCase();
+  const rs = String((app && app.remoteSession) || "").trim().toLowerCase();
+  if (rs === "input" || titleLower.indexOf("remote input") !== -1) return "mouse";
+  if (rs === "monitor" || titleLower.indexOf("remote monitor") !== -1) return "dual-monitor";
+  if (titleLower.indexOf("desktop") !== -1) return "monitor";
+  if (titleLower.indexOf("playnite") !== -1) return "layers";
+  return "gamepad";
+}
+
 function getAppFallbackArtwork(app) {
   const titleLower = String((app && app.title) || "").toLowerCase();
   const rs = String((app && app.remoteSession) || "").toLowerCase();
@@ -127,9 +142,9 @@ function getAppFallbackArtwork(app) {
     return { tag: "Steam", svg: renderIcon("gamepad", 46) };
   }
   if (titleLower.indexOf("playnite") !== -1) {
-    return { tag: "Playnite", svg: renderIcon("play", 46) };
+    return { tag: "Playnite", svg: renderIcon("layers", 46) };
   }
-  return { tag: "Application", svg: renderIcon("window-grid", 46) };
+  return { tag: "Game", svg: renderIcon("gamepad", 46) };
 }
 
 function firstConnectedGamepad() {
@@ -189,28 +204,40 @@ export function mountCynthiaApp(platformAdapter, mountOptions) {
   // DOM References
   const videoEl = document.getElementById("video");
   const homeScreen = document.getElementById("home-screen");
-  const gatewayScreen = document.getElementById("gateway-screen");
-  const applicationsScreen = document.getElementById("applications-screen");
+  const homeDashboardScreen = document.getElementById("home-dashboard-screen");
   const settingsScreen = document.getElementById("settings-screen");
   const launchingScreen = document.getElementById("launching-screen");
   const streamingScreen = document.getElementById("streaming-screen");
 
   const topTitle = document.getElementById("top-title");
+  const topBrandPill = document.getElementById("top-brand-pill");
   const topBackButton = document.getElementById("top-back-button");
   const topBackLabel = document.getElementById("top-back-label");
+  const homeHostPill = document.getElementById("home-host-pill");
+  const homeHostName = document.getElementById("home-host-name");
+  const homeHostDot = document.getElementById("home-host-dot");
+  const homeHostSubtitle = document.getElementById("home-host-subtitle");
+  const homeHostChevron = document.getElementById("home-host-chevron");
+  const homeNoHostPill = document.getElementById("home-no-host-pill");
   const topAddHostBtn = document.getElementById("top-add-host-btn");
+  const topRefreshBtn = document.getElementById("top-refresh-btn");
   const settingsButton = document.getElementById("settings-button");
-  const emptyAddHostBtn = document.getElementById("empty-add-host-btn");
   const controlHintsEl = document.getElementById("control-hints");
 
-  const gatewayGrid = document.getElementById("gateway-grid");
-  const gatewayEmptyState = document.getElementById("gateway-empty-state");
-  const homeMessage = document.getElementById("home-message");
   const watchdogBanner = document.getElementById("watchdog-banner");
   const watchdogBannerMsg = document.getElementById("watchdog-banner-msg");
   const watchdogRetryBtn = document.getElementById("watchdog-retry-btn");
-  const applicationsGrid = document.getElementById("applications-grid");
-  const appsHostStatus = document.getElementById("apps-host-status");
+  const homeEmptyState = document.getElementById("home-empty-state");
+  const emptyAddHostBtn = document.getElementById("empty-add-host-btn");
+  const homeNoAppsState = document.getElementById("home-no-apps-state");
+  const homeNoAppsTitle = document.getElementById("home-no-apps-title");
+  const homeNoAppsMsg = document.getElementById("home-no-apps-msg");
+  const emptyRefreshAppsBtn = document.getElementById("empty-refresh-apps-btn");
+  const emptyHostMenuBtn = document.getElementById("empty-host-menu-btn");
+  const homeUtilitiesShelf = document.getElementById("home-utilities-shelf");
+  const homeAdaptiveLibrary = document.getElementById("home-adaptive-library");
+  const quickLaunchStrip = document.getElementById("quick-launch-strip");
+  const gamesPosterGrid = document.getElementById("games-poster-grid");
   const toastRegion = document.getElementById("toast-region");
   const playbackPrompt = document.getElementById("playback-prompt");
 
@@ -279,9 +306,26 @@ export function mountCynthiaApp(platformAdapter, mountOptions) {
   const inputControllerName = document.getElementById("input-controller-name");
   const inputControllerSub = document.getElementById("input-controller-sub");
 
+  // Switch Gaming PC & Host Menu Modals
+  const switchHostModal = document.getElementById("switch-host-dialog");
+  const switchHostCloseBtn = document.getElementById("switch-host-close-btn");
+  const switchHostList = document.getElementById("switch-host-list");
+  const switchHostAddBtn = document.getElementById("switch-host-add-btn");
+
+  const hostMenuModal = document.getElementById("host-menu-dialog");
+  const hostMenuTitle = document.getElementById("host-menu-title");
+  const hostMenuSubtitle = document.getElementById("host-menu-subtitle");
+  const hostMenuCloseBtn = document.getElementById("host-menu-close-btn");
+  const hostMenuEditBtn = document.getElementById("host-menu-edit-btn");
+  const hostMenuRepairBtn = document.getElementById("host-menu-repair-btn");
+  const hostMenuWakeBtn = document.getElementById("host-menu-wake-btn");
+  const hostMenuWakeSub = document.getElementById("host-menu-wake-sub");
+  const hostMenuRemoveBtn = document.getElementById("host-menu-remove-btn");
+
   // Host Editor Modal
   const hostModal = document.getElementById("host-editor-dialog");
   const hostModalHeading = document.getElementById("host-editor-heading");
+  const hostEditorCloseBtn = document.getElementById("host-editor-close-btn");
   const hostBackendSegment = document.getElementById("host-backend-segment");
   const hostNameInput = document.getElementById("host-name-input");
   const hostUrlGroup = document.getElementById("host-url-group");
@@ -293,6 +337,7 @@ export function mountCynthiaApp(platformAdapter, mountOptions) {
   const hostTokenInput = document.getElementById("host-token-input");
   const hostClearTokenBtn = document.getElementById("host-clear-token-btn");
   const hostTokenSavedNote = document.getElementById("host-token-saved-note");
+  const hostMacInput = document.getElementById("host-mac-input");
   const hostWsGroup = document.getElementById("host-ws-group");
   const hostWsIpInput = document.getElementById("host-ws-ip-input");
   const hostWsPortInput = document.getElementById("host-ws-port-input");
@@ -328,14 +373,15 @@ export function mountCynthiaApp(platformAdapter, mountOptions) {
 
   // State
   let prefs = loadPrefs();
-  let currentView = "hosts";
-  let previousView = "hosts";
+  let currentView = "home"; // "home" | "settings"
   let activeSettingsCategory = "video";
   let activeHost = null;
   let activeTransport = null;
   let activeConnectionInfo = null;
   let activeApps = [];
-  let cachedAppCards = [];
+  let cachedQuickCards = [];
+  let cachedPosterCards = [];
+  let cachedSwitchHostRows = [];
   let activeStreamApp = null;
   let lastControllerReadout = "__init__";
   let lastSwapAbxyState = null;
@@ -353,8 +399,15 @@ export function mountCynthiaApp(platformAdapter, mountOptions) {
   let hostEditorBackend = BACKENDS.VIBEPOLLO_NATIVE;
   let manualTokenFallbackUrl = "";
   let activeHostMenuId = null;
+  let hostStatusById = {};
+  let connectGeneration = 0;
+  let initialAppsAutoFocused = false;
   let lastInnerBackAt = 0;
   let exitModalReturnFocus = null;
+  let switchHostReturnFocus = null;
+  let hostMenuReturnFocus = null;
+  let hostMenuOpenedFromSwitch = false;
+  let hostEditorReturnFocus = null;
 
   const picker = createPickerController(pickerPopoverEl);
 
@@ -416,21 +469,41 @@ export function mountCynthiaApp(platformAdapter, mountOptions) {
     }, 4200);
   }
 
-  function setStatusMessage(text, isError) {
-    if (!homeMessage) return;
-    homeMessage.textContent = text || "";
-    homeMessage.className = "inline-status" + (isError ? " error" : "");
+  function setStatusMessage(_text, _isError) {
+    // Status updates are surfaced via the unified Host Pill subtitle, empty state, and toast pills.
   }
 
-  function activeProfileLabel() {
-    const pad = firstConnectedGamepad();
-    const prof = profileStore.getProfile(pad ? pad.id : "default");
-    if (!prof || !prof.preset) return "Standard / Xbox";
-    if (prof.preset === "razer-wolverine-24g") return "Razer 2.4GHz";
-    if (prof.preset === "playstation") return "PlayStation";
-    if (prof.preset === "nintendo") return "Nintendo Swap";
-    if (prof.preset === "custom") return "Custom Remap";
-    return "Standard / Xbox";
+  function hasRunningHostApp() {
+    return activeApps.some(function (a) {
+      return Boolean(a && a.running);
+    });
+  }
+
+  function resolveActiveHostRecord() {
+    const hosts = hostStore.list();
+    if (hosts.length === 0) {
+      activeHost = null;
+      return null;
+    }
+    const wantedId =
+      (activeHost && activeHost.id) || hostStore.getSelectedHostId() || hosts[0].id;
+    const match =
+      hosts.find(function (h) {
+        return h.id === wantedId;
+      }) || hosts[0];
+    activeHost = match;
+    hostStore.setSelectedHostId(match.id);
+    return match;
+  }
+
+  function syncBackgroundModalTrap() {
+    const trapped = isOverlayOpen();
+    if (homeScreen) {
+      homeScreen.setAttribute("aria-hidden", trapped ? "true" : "false");
+      if ("inert" in homeScreen) {
+        homeScreen.inert = trapped;
+      }
+    }
   }
 
   function isOverlayOpen() {
@@ -443,11 +516,24 @@ export function mountCynthiaApp(platformAdapter, mountOptions) {
       remapperModal.isOpen() ||
       qrPairModal.isOpen() ||
       !hostModal.hidden ||
+      Boolean(hostMenuModal && !hostMenuModal.hidden) ||
+      Boolean(switchHostModal && !switchHostModal.hidden) ||
       !displayLockModal.hidden ||
       !conflictModal.hidden ||
       !pairModal.hidden ||
       Boolean(exitAppModal && !exitAppModal.hidden)
     );
+  }
+
+  function activeProfileLabel() {
+    const pad = firstConnectedGamepad();
+    const prof = profileStore.getProfile(pad ? pad.id : "default");
+    if (!prof || !prof.preset) return "Standard / Xbox";
+    if (prof.preset === "razer-wolverine-24g") return "Razer 2.4GHz";
+    if (prof.preset === "playstation") return "PlayStation";
+    if (prof.preset === "nintendo") return "Nintendo Swap";
+    if (prof.preset === "custom") return "Custom Remap";
+    return "Standard / Xbox";
   }
 
   function normalizeTypedBridgeUrl(raw) {
@@ -482,15 +568,22 @@ export function mountCynthiaApp(platformAdapter, mountOptions) {
         name: displayName,
         baseUrl: baseUrl,
         apiToken: result.token,
+        macAddress: hostMacInput ? hostMacInput.value.trim() : "",
       });
-      if (activeHost && activeHost.id === saved.id) {
+      if (saved) {
         activeHost = saved;
+        hostStore.setSelectedHostId(saved.id);
       }
-      closeHostEditor();
-      renderHosts();
+      closeHostEditor(false);
+      closeHostMenuModal(false);
+      closeSwitchHostModal(false);
       showToast("Host Paired", saved.name + " paired and saved!", false);
-      const firstCardBtn = gatewayGrid && gatewayGrid.querySelector("button");
-      focusElementWithRing(firstCardBtn || topAddHostBtn || settingsButton);
+      initialAppsAutoFocused = false;
+      renderHomeHeader();
+      renderHomeContent();
+      if (saved) {
+        connectToHost(saved, { autoFocusApps: true });
+      }
     },
     onManualFallback: function (reason) {
       manualTokenFallbackUrl = normalizeTypedBridgeUrl(hostUrlInput ? hostUrlInput.value : "");
@@ -501,13 +594,19 @@ export function mountCynthiaApp(platformAdapter, mountOptions) {
       if (reason) {
         showToast("Manual Token Entry", reason, false);
       }
+      syncBackgroundModalTrap();
+      updateControlHints();
       if (!hostModal.hidden && hostTokenInput) {
         focusElementWithRing(hostTokenInput);
       }
     },
     onCancel: function () {
+      syncBackgroundModalTrap();
+      updateControlHints();
       if (!hostModal.hidden) {
         focusElementWithRing(hostPairQrBtn || hostTokenInput || hostModalCancel);
+      } else {
+        focusInitialForView(currentView);
       }
     },
   });
@@ -516,20 +615,23 @@ export function mountCynthiaApp(platformAdapter, mountOptions) {
     if (!exitAppModal || !exitAppModal.hidden) return;
     exitModalReturnFocus = document.activeElement;
     exitAppModal.hidden = false;
+    syncBackgroundModalTrap();
+    updateControlHints();
     focusElementWithRing(exitAppCancelBtn);
   }
 
   function closeExitModal() {
     if (!exitAppModal || exitAppModal.hidden) return;
     exitAppModal.hidden = true;
+    syncBackgroundModalTrap();
     const restore = exitModalReturnFocus;
     exitModalReturnFocus = null;
-    if (restore && typeof restore.focus === "function" && document.body.contains(restore)) {
+    if (restore && typeof restore.focus === "function" && document.body.contains(restore) && !restore.hidden) {
       focusElementWithRing(restore);
     } else {
-      const firstHostBtn = gatewayGrid && gatewayGrid.querySelector("button");
-      focusElementWithRing(firstHostBtn || topAddHostBtn || settingsButton);
+      focusInitialForView(currentView);
     }
+    updateControlHints();
   }
 
   function confirmExitApp() {
@@ -566,6 +668,8 @@ export function mountCynthiaApp(platformAdapter, mountOptions) {
     profileStore: profileStore,
     picker: picker,
     onClose: function () {
+      syncBackgroundModalTrap();
+      updateControlHints();
       const pad = firstConnectedGamepad();
       const prof = profileStore.getProfile(pad ? pad.id : "default");
       if (prof && typeof prof.innerDeadzone === "number" && isFinite(prof.innerDeadzone)) {
@@ -664,16 +768,15 @@ export function mountCynthiaApp(platformAdapter, mountOptions) {
       remoteGuard.markGamepadActivity();
     },
     onAction: function (actionId) {
-      // Hub Radial Menu actions (RT outside stream)
+      // Hub Radial Menu actions
       if (actionId === "hub-settings") {
-        previousView = currentView === "settings" ? "hosts" : currentView;
         setView("settings", false);
       } else if (actionId === "hub-profiles") {
         remapperModal.open();
       } else if (actionId === "hub-refresh") {
         refreshCurrentHubView();
       } else if (actionId === "hub-add-host") {
-        openHostEditor(null);
+        openHostEditor(null, topAddHostBtn);
       }
       // In-Stream Radial Menu actions
       else if (actionId === "quick-settings") {
@@ -802,51 +905,80 @@ export function mountCynthiaApp(platformAdapter, mountOptions) {
     });
   }
 
-  function updateControlHints(focusedSettingsRow) {
-    if (!controlHintsEl) return;
-    if (currentView === "hosts") {
-      controlHintsEl.innerHTML =
-        '<span class="hint-chip"><kbd>A</kbd><span>Select</span></span>' +
-        '<span class="hint-chip"><kbd>Y</kbd><span>Host Menu</span></span>' +
-        '<span class="hint-chip"><kbd>RT</kbd><span>Radial Menu</span></span>';
-    } else if (currentView === "apps") {
-      controlHintsEl.innerHTML =
-        '<span class="hint-chip"><kbd>A</kbd><span>Launch</span></span>' +
-        '<span class="hint-chip"><kbd>B</kbd><span>Back</span></span>' +
-        '<span class="hint-chip"><kbd>X</kbd><span>Quit App</span></span>' +
-        '<span class="hint-chip"><kbd>RT</kbd><span>Radial Menu</span></span>';
-    } else {
-      const kind = focusedSettingsRow ? focusedSettingsRow.getAttribute("data-row-kind") : "";
-      const roAction = focusedSettingsRow ? focusedSettingsRow.getAttribute("data-readonly-action") : "";
-      if (kind === "segment") {
-        controlHintsEl.innerHTML =
-          '<span class="hint-chip"><kbd>L / R</kbd><span>Choose</span></span>' +
-          '<span class="hint-chip"><kbd>A</kbd><span>Select</span></span>' +
-          '<span class="hint-chip"><kbd>B</kbd><span>Back</span></span>';
-      } else if (kind === "slider") {
-        controlHintsEl.innerHTML =
-          '<span class="hint-chip"><kbd>L / R</kbd><span>Adjust</span></span>' +
-          '<span class="hint-chip"><kbd>B</kbd><span>Back</span></span>';
-      } else if (kind === "switch" || kind === "action") {
-        controlHintsEl.innerHTML =
-          '<span class="hint-chip"><kbd>A</kbd><span>' + (kind === "action" ? "Open" : "Toggle") + "</span></span>" +
-          '<span class="hint-chip"><kbd>Left</kbd><span>Categories</span></span>' +
-          '<span class="hint-chip"><kbd>B</kbd><span>Back</span></span>';
-      } else if (kind === "readonly") {
-        controlHintsEl.innerHTML =
-          (roAction === "refresh-controller"
-            ? '<span class="hint-chip"><kbd>A</kbd><span>Refresh</span></span>'
-            : "") +
-          '<span class="hint-chip"><kbd>Up / Down</kbd><span>Navigate</span></span>' +
-          '<span class="hint-chip"><kbd>Left</kbd><span>Categories</span></span>' +
-          '<span class="hint-chip"><kbd>B</kbd><span>Back</span></span>';
-      } else {
-        controlHintsEl.innerHTML =
-          '<span class="hint-chip"><kbd>Up / Down</kbd><span>Category</span></span>' +
-          '<span class="hint-chip"><kbd>Right / A</kbd><span>Open</span></span>' +
-          '<span class="hint-chip"><kbd>B</kbd><span>Exit</span></span>';
-      }
+  function getActiveModalKind() {
+    if (
+      switchHostModal &&
+      !switchHostModal.hidden &&
+      (!hostMenuModal || hostMenuModal.hidden) &&
+      hostModal.hidden &&
+      !qrPairModal.isOpen() &&
+      (!exitAppModal || exitAppModal.hidden)
+    ) {
+      return "switch-host";
     }
+    if (isOverlayOpen()) {
+      return "other";
+    }
+    return null;
+  }
+
+  function resolveHomeFocusContext(el) {
+    const target = el || (typeof document !== "undefined" ? document.activeElement : null);
+    if (target && homeHostPill && (target === homeHostPill || homeHostPill.contains(target))) {
+      return { focusZone: "host-pill", focusedAppRunning: false };
+    }
+    const appEl =
+      target && target.closest
+        ? target.closest(".app-card, .quick-launch-card")
+        : null;
+    if (appEl) {
+      const appId = appEl.getAttribute("data-app-id");
+      const found = activeApps.find(function (a) {
+        return String(a.id) === String(appId);
+      });
+      return {
+        focusZone: "app-card",
+        focusedAppRunning: Boolean(found && found.running),
+      };
+    }
+    return { focusZone: "header-action", focusedAppRunning: false };
+  }
+
+  function updateControlHints(focusedEl) {
+    if (!controlHintsEl) return;
+    if (isStreaming) {
+      controlHintsEl.hidden = true;
+      return;
+    }
+
+    const focusCtx = resolveHomeFocusContext(focusedEl);
+    const hints = resolveContextualHints({
+      isStreaming: isStreaming,
+      isLaunching: isLaunching,
+      view: currentView,
+      activeModal: getActiveModalKind(),
+      focusZone: focusCtx.focusZone,
+      focusedAppRunning: focusCtx.focusedAppRunning,
+      hasRunningApp: hasRunningHostApp(),
+      hostCount: hostStore.list().length,
+    });
+
+    if (!hints || hints.length === 0) {
+      controlHintsEl.hidden = true;
+      return;
+    }
+
+    controlHintsEl.hidden = false;
+    let html = "";
+    for (let i = 0; i < hints.length; i += 1) {
+      html +=
+        '<span class="hint-chip"><kbd>' +
+        String(hints[i].key) +
+        "</kbd><span>" +
+        String(hints[i].label) +
+        "</span></span>";
+    }
+    controlHintsEl.innerHTML = html;
   }
 
   function handleBackAction() {
@@ -858,31 +990,43 @@ export function mountCynthiaApp(platformAdapter, mountOptions) {
     if (picker.isOpen()) {
       lastInnerBackAt = Date.now();
       picker.close(true);
+      syncBackgroundModalTrap();
+      updateControlHints();
       return;
     }
     if (!softKbModal.hidden) {
       lastInnerBackAt = Date.now();
       closeSoftKeyboard();
+      syncBackgroundModalTrap();
+      updateControlHints();
       return;
     }
     if (remapperModal.isOpen()) {
       lastInnerBackAt = Date.now();
       remapperModal.close();
+      syncBackgroundModalTrap();
+      updateControlHints();
       return;
     }
     if (pcToolbox.isOpen()) {
       lastInnerBackAt = Date.now();
       pcToolbox.close();
+      syncBackgroundModalTrap();
+      updateControlHints();
       return;
     }
     if (quickDrawer.isOpen()) {
       lastInnerBackAt = Date.now();
       quickDrawer.close();
+      syncBackgroundModalTrap();
+      updateControlHints();
       return;
     }
     if (radialMenu.isOpen()) {
       lastInnerBackAt = Date.now();
       radialMenu.goBack();
+      syncBackgroundModalTrap();
+      updateControlHints();
       return;
     }
     if (!displayLockModal.hidden) {
@@ -898,16 +1042,31 @@ export function mountCynthiaApp(platformAdapter, mountOptions) {
     if (qrPairModal.isOpen()) {
       lastInnerBackAt = Date.now();
       qrPairModal.close(true);
+      syncBackgroundModalTrap();
+      updateControlHints();
       return;
     }
     if (!hostModal.hidden) {
       lastInnerBackAt = Date.now();
-      closeHostEditor();
+      closeHostEditor(true);
+      return;
+    }
+    if (hostMenuModal && !hostMenuModal.hidden) {
+      lastInnerBackAt = Date.now();
+      closeHostMenuModal(true);
+      return;
+    }
+    if (switchHostModal && !switchHostModal.hidden) {
+      lastInnerBackAt = Date.now();
+      closeSwitchHostModal(true);
       return;
     }
     if (!pairModal.hidden) {
       lastInnerBackAt = Date.now();
       pairModal.hidden = true;
+      syncBackgroundModalTrap();
+      updateControlHints();
+      focusInitialForView(currentView);
       return;
     }
     if (isLaunching) {
@@ -925,15 +1084,11 @@ export function mountCynthiaApp(platformAdapter, mountOptions) {
       if (settingsNav.handleBack()) {
         return;
       }
-      setView(previousView || "hosts", false);
+      setView("home", false);
       return;
     }
-    if (currentView === "apps") {
-      lastInnerBackAt = Date.now();
-      setView("hosts", false);
-      return;
-    }
-    if (currentView === "hosts") {
+    if (currentView === "home") {
+      // Root unified Home: never navigate back to a non-existent Hosts page.
       // Guard against bounced/held Back or Gamepad B right after closing an inner view/modal.
       if (Date.now() - lastInnerBackAt < 260) {
         return;
@@ -944,27 +1099,47 @@ export function mountCynthiaApp(platformAdapter, mountOptions) {
 
   function handleGamepadX(activeEl) {
     if (isStreaming || isLaunching || isOverlayOpen()) return;
-    if (currentView !== "apps" || !activeEl) return;
-    const card = activeEl.closest ? activeEl.closest(".app-card") : null;
-    if (!card) return;
-    const appId = card.getAttribute("data-app-id");
-    const app = activeApps.find(function (a) { return String(a.id) === String(appId); });
-    if (!app || !app.running) {
-      showToast("Not Running", "Highlight an active running app and press X to quit it.", false);
+    if (currentView !== "home") return;
+    const focusCtx = resolveHomeFocusContext(activeEl);
+    if (focusCtx.focusZone === "app-card") {
+      const running = activeApps.find(function (a) {
+        return Boolean(a && a.running);
+      });
+      if (!running) {
+        return;
+      }
+      quitRunningAppFromGrid(running);
       return;
     }
-    quitRunningAppFromGrid(app);
+    refreshCurrentHubView();
   }
 
   function handleGamepadY(activeEl) {
-    if (isStreaming || isLaunching || isOverlayOpen()) return;
-    if (currentView !== "hosts" || !activeEl) return;
-    const card = activeEl.closest ? activeEl.closest(".gateway-card") : null;
-    if (!card) return;
-    const hostId = card.getAttribute("data-host-id");
-    const host = hostStore.list().find(function (h) { return h.id === hostId; });
-    if (host) {
-      openHostActionMenu(host, activeEl);
+    if (isStreaming || isLaunching) return;
+
+    // Inside Switch Gaming PC modal: Y opens Host Menu for the focused host row
+    if (
+      switchHostModal &&
+      !switchHostModal.hidden &&
+      (!hostMenuModal || hostMenuModal.hidden) &&
+      hostModal.hidden &&
+      !qrPairModal.isOpen()
+    ) {
+      const targetEl = activeEl || document.activeElement;
+      const hostNode =
+        targetEl && targetEl.closest ? targetEl.closest("[data-host-id]") : null;
+      const hostId = hostNode ? hostNode.getAttribute("data-host-id") : activeHost && activeHost.id;
+      const host = hostId ? hostStore.find(hostId) : null;
+      if (host) {
+        openHostMenuModal(host, targetEl || homeHostPill, true);
+      }
+      return;
+    }
+
+    if (isOverlayOpen() || currentView !== "home") return;
+    const target = resolveActiveHostRecord();
+    if (target) {
+      openHostMenuModal(target, activeEl || homeHostPill, false);
     }
   }
 
@@ -1204,59 +1379,330 @@ export function mountCynthiaApp(platformAdapter, mountOptions) {
     return 5;
   }
 
-  function handleAppsGridDirection(direction) {
-    if (currentView !== "apps" || isStreaming || isLaunching || isOverlayOpen()) {
-      return false;
+  function getVisibleHomeHeaderButtons() {
+    const list = [];
+    if (homeHostPill && !homeHostPill.hidden) list.push(homeHostPill);
+    if (topAddHostBtn && !topAddHostBtn.hidden) list.push(topAddHostBtn);
+    if (topRefreshBtn && !topRefreshBtn.hidden) list.push(topRefreshBtn);
+    if (settingsButton && !settingsButton.hidden) list.push(settingsButton);
+    return list;
+  }
+
+  function getFirstHomeContentTarget() {
+    if (watchdogBanner && !watchdogBanner.hidden && watchdogRetryBtn) {
+      return watchdogRetryBtn;
     }
-    const active = document.activeElement;
-    if (active === topBackButton || active === settingsButton) {
-      if (direction === "left" && active === settingsButton && !topBackButton.hidden) {
-        return focusElementWithRing(topBackButton);
+    if (cachedQuickCards.length > 0) {
+      return cachedQuickCards[0];
+    }
+    if (cachedPosterCards.length > 0) {
+      return cachedPosterCards[0];
+    }
+    if (homeEmptyState && !homeEmptyState.hidden && emptyAddHostBtn) {
+      return emptyAddHostBtn;
+    }
+    if (homeNoAppsState && !homeNoAppsState.hidden && emptyRefreshAppsBtn) {
+      return emptyRefreshAppsBtn;
+    }
+    return null;
+  }
+
+  function headerTargetForColumn(colIdx) {
+    const hasHostPill = Boolean(homeHostPill && !homeHostPill.hidden);
+    if (colIdx <= 1) {
+      return hasHostPill ? homeHostPill : topAddHostBtn;
+    }
+    if (colIdx === 2) return topAddHostBtn;
+    if (colIdx === 3) return topRefreshBtn;
+    return settingsButton;
+  }
+
+  function handleModalDirection(direction) {
+    if (isStreaming || isLaunching) return false;
+
+    // 1. Host Menu modal (explicit vertical chain including top-right Close pill)
+    if (
+      hostMenuModal &&
+      !hostMenuModal.hidden &&
+      hostModal.hidden &&
+      !qrPairModal.isOpen() &&
+      !picker.isOpen()
+    ) {
+      const chain = [
+        hostMenuCloseBtn,
+        hostMenuEditBtn,
+        hostMenuRepairBtn,
+        hostMenuWakeBtn,
+        hostMenuRemoveBtn,
+      ].filter(Boolean);
+      const idx = chain.indexOf(document.activeElement);
+      if (direction === "left" || direction === "right") {
+        return true;
       }
-      if (direction === "right" && active === topBackButton && !settingsButton.hidden) {
-        return focusElementWithRing(settingsButton);
+      if (idx < 0) {
+        focusElementWithRing(chain[1] || chain[0]);
+        return true;
       }
-      if (direction === "down" && cachedAppCards.length > 0) {
-        return focusElementWithRing(cachedAppCards[0]);
+      if (direction === "up") {
+        const prev = chain[Math.max(0, idx - 1)];
+        if (prev) {
+          if (prev === hostMenuCloseBtn) {
+            const panel = hostMenuModal.querySelector(".modal-panel");
+            if (panel) panel.scrollTop = 0;
+          }
+          focusElementWithRing(prev);
+        }
+        return true;
+      }
+      if (direction === "down") {
+        const next = chain[Math.min(chain.length - 1, idx + 1)];
+        if (next) focusElementWithRing(next);
+        return true;
       }
       return true;
     }
 
-    const idx = cachedAppCards.indexOf(active);
-    if (idx < 0) {
-      if (cachedAppCards.length > 0) {
-        return focusElementWithRing(cachedAppCards[0]);
+    // 2. Switch Gaming PC modal (Close <-> [Main Row <-> Trailing ⋯] <-> + Add Gaming PC)
+    if (
+      switchHostModal &&
+      !switchHostModal.hidden &&
+      (!hostMenuModal || hostMenuModal.hidden) &&
+      hostModal.hidden &&
+      !qrPairModal.isOpen() &&
+      !picker.isOpen()
+    ) {
+      const active = document.activeElement;
+      const rows = cachedSwitchHostRows;
+      if (active === switchHostCloseBtn) {
+        if (direction === "down") {
+          focusElementWithRing((rows[0] && rows[0].rowBtn) || switchHostAddBtn);
+        }
+        return true;
       }
+      if (active === switchHostAddBtn) {
+        if (direction === "up") {
+          focusElementWithRing(
+            (rows.length > 0 && rows[rows.length - 1].rowBtn) || switchHostCloseBtn
+          );
+        }
+        return true;
+      }
+      for (let i = 0; i < rows.length; i += 1) {
+        if (active === rows[i].rowBtn) {
+          if (direction === "right") {
+            focusElementWithRing(rows[i].moreBtn);
+          } else if (direction === "up") {
+            if (i === 0) {
+              const panel = switchHostModal.querySelector(".modal-panel");
+              if (panel) panel.scrollTop = 0;
+              focusElementWithRing(switchHostCloseBtn);
+            } else {
+              focusElementWithRing(rows[i - 1].rowBtn);
+            }
+          } else if (direction === "down") {
+            if (i < rows.length - 1) {
+              focusElementWithRing(rows[i + 1].rowBtn);
+            } else {
+              focusElementWithRing(switchHostAddBtn);
+            }
+          }
+          return true;
+        }
+        if (active === rows[i].moreBtn) {
+          if (direction === "left") {
+            focusElementWithRing(rows[i].rowBtn);
+          } else if (direction === "up") {
+            if (i === 0) {
+              const panel = switchHostModal.querySelector(".modal-panel");
+              if (panel) panel.scrollTop = 0;
+              focusElementWithRing(switchHostCloseBtn);
+            } else {
+              focusElementWithRing(rows[i - 1].moreBtn);
+            }
+          } else if (direction === "down") {
+            if (i < rows.length - 1) {
+              focusElementWithRing(rows[i + 1].moreBtn);
+            } else {
+              focusElementWithRing(switchHostAddBtn);
+            }
+          }
+          return true;
+        }
+      }
+      focusElementWithRing((rows[0] && rows[0].rowBtn) || switchHostCloseBtn);
+      return true;
+    }
+
+    // 3. Host Editor modal: guarantee DPAD_UP from top row reaches Close without clipping
+    if (!hostModal.hidden && !qrPairModal.isOpen() && !picker.isOpen()) {
+      const active = document.activeElement;
+      const backendBtns = hostBackendSegment
+        ? Array.prototype.slice.call(hostBackendSegment.querySelectorAll("[data-host-backend]"))
+        : [];
+      if (active === hostEditorCloseBtn) {
+        if (direction === "down") {
+          focusElementWithRing(backendBtns[0] || hostNameInput);
+          return true;
+        }
+        if (direction === "up" || direction === "left" || direction === "right") {
+          return true;
+        }
+      }
+      if (direction === "up" && backendBtns.indexOf(active) !== -1 && hostEditorCloseBtn) {
+        const panel = hostModal.querySelector(".modal-panel");
+        if (panel) panel.scrollTop = 0;
+        focusElementWithRing(hostEditorCloseBtn);
+        return true;
+      }
+    }
+
+    return false;
+  }
+
+  function handleHomeDirection(direction) {
+    if (handleModalDirection(direction)) {
+      return true;
+    }
+    if (currentView !== "home" || isStreaming || isLaunching || isOverlayOpen()) {
       return false;
     }
-    const cols = computeAppsGridColumns();
-    if (direction === "left") {
-      if (idx > 0 && idx % cols !== 0) {
-        return focusElementWithRing(cachedAppCards[idx - 1]);
+
+    const active = document.activeElement;
+    const headerBtns = getVisibleHomeHeaderButtons();
+    const headerIdx = headerBtns.indexOf(active);
+
+    // 1. Top Header Bar
+    if (headerIdx !== -1) {
+      if (direction === "left") {
+        if (headerIdx > 0) focusElementWithRing(headerBtns[headerIdx - 1]);
+        return true;
+      }
+      if (direction === "right") {
+        if (headerIdx < headerBtns.length - 1) focusElementWithRing(headerBtns[headerIdx + 1]);
+        return true;
+      }
+      if (direction === "down") {
+        const firstContent = getFirstHomeContentTarget();
+        if (firstContent) focusElementWithRing(firstContent);
+        return true;
       }
       return true;
     }
-    if (direction === "right") {
-      if (idx + 1 < cachedAppCards.length && (idx + 1) % cols !== 0) {
-        return focusElementWithRing(cachedAppCards[idx + 1]);
+
+    // 2. Watchdog Retry Banner
+    if (watchdogRetryBtn && active === watchdogRetryBtn) {
+      if (direction === "up") {
+        focusElementWithRing(headerBtns[0] || topRefreshBtn);
+        return true;
+      }
+      if (direction === "down") {
+        const below = cachedQuickCards[0] || cachedPosterCards[0] || (homeNoAppsState && !homeNoAppsState.hidden ? emptyRefreshAppsBtn : null);
+        if (below) focusElementWithRing(below);
+        return true;
       }
       return true;
     }
-    if (direction === "up") {
-      if (idx - cols >= 0) {
-        return focusElementWithRing(cachedAppCards[idx - cols]);
-      }
-      const topTarget = idx >= Math.floor(cols / 2) && !settingsButton.hidden ? settingsButton : topBackButton;
-      if (topTarget && !topTarget.hidden) {
-        return focusElementWithRing(topTarget);
+
+    // 3. Empty / No-Apps States
+    if (active === emptyAddHostBtn) {
+      if (direction === "up") {
+        focusElementWithRing(topAddHostBtn || headerBtns[0]);
       }
       return true;
     }
-    if (direction === "down") {
-      const next = Math.min(cachedAppCards.length - 1, idx + cols);
-      if (next !== idx) {
-        return focusElementWithRing(cachedAppCards[next]);
+    if (active === emptyRefreshAppsBtn || active === emptyHostMenuBtn) {
+      if (direction === "up") {
+        focusElementWithRing(homeHostPill && !homeHostPill.hidden ? homeHostPill : topRefreshBtn);
+        return true;
       }
+      if (direction === "right" && active === emptyRefreshAppsBtn && emptyHostMenuBtn) {
+        focusElementWithRing(emptyHostMenuBtn);
+        return true;
+      }
+      if (direction === "left" && active === emptyHostMenuBtn && emptyRefreshAppsBtn) {
+        focusElementWithRing(emptyRefreshAppsBtn);
+        return true;
+      }
+      return true;
+    }
+
+    // 4. Quick-Launch Horizontal Utility Strip (when synced games exist)
+    const quickIdx = cachedQuickCards.indexOf(active);
+    if (quickIdx !== -1) {
+      if (direction === "left") {
+        if (quickIdx > 0) focusElementWithRing(cachedQuickCards[quickIdx - 1]);
+        return true;
+      }
+      if (direction === "right") {
+        if (quickIdx < cachedQuickCards.length - 1) focusElementWithRing(cachedQuickCards[quickIdx + 1]);
+        return true;
+      }
+      if (direction === "up") {
+        if (homeDashboardScreen) homeDashboardScreen.scrollTop = 0;
+        const target = headerTargetForColumn(quickIdx);
+        if (target && !target.hidden) focusElementWithRing(target);
+        return true;
+      }
+      if (direction === "down") {
+        if (cachedPosterCards.length > 0) {
+          const cols = computeAppsGridColumns();
+          const targetIdx = Math.min(quickIdx, cols - 1, cachedPosterCards.length - 1);
+          focusElementWithRing(cachedPosterCards[targetIdx]);
+        }
+        return true;
+      }
+      return true;
+    }
+
+    // 5. Poster Grid (either Utilities-Only Shelf or Synced Games Grid)
+    const posterIdx = cachedPosterCards.indexOf(active);
+    if (posterIdx !== -1) {
+      const cols = computeAppsGridColumns();
+      const col = posterIdx % cols;
+      if (direction === "left") {
+        if (col > 0) focusElementWithRing(cachedPosterCards[posterIdx - 1]);
+        return true;
+      }
+      if (direction === "right") {
+        if (posterIdx + 1 < cachedPosterCards.length && (posterIdx + 1) % cols !== 0) {
+          focusElementWithRing(cachedPosterCards[posterIdx + 1]);
+        }
+        return true;
+      }
+      if (direction === "up") {
+        if (posterIdx - cols >= 0) {
+          focusElementWithRing(cachedPosterCards[posterIdx - cols]);
+          return true;
+        }
+        if (cachedQuickCards.length > 0) {
+          const qTarget = cachedQuickCards[Math.min(col, cachedQuickCards.length - 1)];
+          if (qTarget) focusElementWithRing(qTarget);
+          return true;
+        }
+        if (homeDashboardScreen) homeDashboardScreen.scrollTop = 0;
+        const topTarget = headerTargetForColumn(col);
+        if (topTarget && !topTarget.hidden) focusElementWithRing(topTarget);
+        return true;
+      }
+      if (direction === "down") {
+        if (posterIdx + cols < cachedPosterCards.length) {
+          focusElementWithRing(cachedPosterCards[posterIdx + cols]);
+        } else {
+          const currentRowStart = posterIdx - col;
+          const nextRowStart = currentRowStart + cols;
+          if (nextRowStart < cachedPosterCards.length) {
+            focusElementWithRing(cachedPosterCards[cachedPosterCards.length - 1]);
+          }
+        }
+        return true;
+      }
+      return true;
+    }
+
+    // Fallback when focus is unanchored on Home
+    const fallback = getFirstHomeContentTarget() || headerBtns[0];
+    if (fallback) {
+      focusElementWithRing(fallback);
       return true;
     }
     return false;
@@ -1340,7 +1786,7 @@ export function mountCynthiaApp(platformAdapter, mountOptions) {
     },
     onDirection: function (dir) {
       if (settingsNav.handleDirection(dir)) return true;
-      return handleAppsGridDirection(dir);
+      return handleHomeDirection(dir);
     },
     onConfirm: function (activeEl) {
       return settingsNav.handleConfirm(activeEl);
@@ -1348,7 +1794,10 @@ export function mountCynthiaApp(platformAdapter, mountOptions) {
     onBack: handleBackAction,
     onX: handleGamepadX,
     onY: handleGamepadY,
-    onRT: openHubRadialMenu,
+    onRT: function () {},
+    onFocusChange: function (targetEl) {
+      updateControlHints(targetEl);
+    },
     onGamepadChange: function (pad) {
       refreshConnectedControllerReadout(pad);
     },
@@ -1359,7 +1808,7 @@ export function mountCynthiaApp(platformAdapter, mountOptions) {
   uiGamepadNav.start();
 
   function setView(nextView, streaming) {
-    currentView = nextView;
+    currentView = nextView === "settings" ? "settings" : "home";
     isStreaming = Boolean(streaming);
     radialMenu.close();
     quickDrawer.close();
@@ -1369,6 +1818,9 @@ export function mountCynthiaApp(platformAdapter, mountOptions) {
     if (exitAppModal) {
       exitAppModal.hidden = true;
     }
+    if (document.documentElement) {
+      document.documentElement.classList.toggle("is-streaming", isStreaming);
+    }
 
     homeScreen.hidden = isStreaming || isLaunching;
     streamingScreen.hidden = !isStreaming;
@@ -1376,30 +1828,19 @@ export function mountCynthiaApp(platformAdapter, mountOptions) {
     gamepadOverlay.setEnabled(prefs.showGamepadOverlay);
     gamepadOverlay.setStreaming(isStreaming);
 
-    gatewayScreen.hidden = nextView !== "hosts";
-    applicationsScreen.hidden = nextView !== "apps";
-    settingsScreen.hidden = nextView !== "settings";
+    if (homeDashboardScreen) {
+      homeDashboardScreen.hidden = currentView !== "home";
+    }
+    settingsScreen.hidden = currentView !== "settings";
 
-    topBackButton.hidden = nextView === "hosts";
-    topAddHostBtn.hidden = nextView !== "hosts";
-    settingsButton.hidden = nextView === "settings";
-
-    if (nextView === "hosts") {
-      topTitle.textContent = "Hosts";
-      renderHosts();
-    } else if (nextView === "apps") {
-      topBackLabel.textContent = "Hosts";
-      topTitle.textContent =
-        (activeConnectionInfo && activeConnectionInfo.hostName) ||
-        (activeHost && activeHost.name) ||
-        "Applications";
-      renderApps();
-    } else if (nextView === "settings") {
-      topBackLabel.textContent = previousView === "apps" ? "Applications" : "Hosts";
-      topTitle.textContent = "Settings";
+    renderHomeHeader();
+    if (currentView === "home") {
+      renderHomeContent();
+    } else if (currentView === "settings") {
       syncSettingsUi();
     }
 
+    syncBackgroundModalTrap();
     updateControlHints();
 
     if (isStreaming) {
@@ -1410,117 +1851,343 @@ export function mountCynthiaApp(platformAdapter, mountOptions) {
       stickMouseBadge.hidden = true;
       stickMouseActive = false;
       playbackPrompt.hidden = true;
-      focusInitialForView(nextView);
+      focusInitialForView(currentView);
     }
   }
 
   function focusInitialForView(view) {
-    if (view === "hosts") {
-      const first = gatewayGrid.querySelector(".focusable") || emptyAddHostBtn || topAddHostBtn;
-      if (first) focusElementWithRing(first);
-    } else if (view === "apps") {
-      const first = applicationsGrid.querySelector(".focusable") || topBackButton;
-      if (first) focusElementWithRing(first);
-    } else if (view === "settings") {
+    if (view === "settings") {
       settingsNav.selectCategory(activeSettingsCategory || "video", "tab");
+      updateControlHints();
+      return;
+    }
+    const target =
+      getFirstHomeContentTarget() ||
+      (homeHostPill && !homeHostPill.hidden ? homeHostPill : null) ||
+      topAddHostBtn ||
+      settingsButton;
+    if (target) {
+      focusElementWithRing(target);
+      updateControlHints(target);
     }
   }
 
-  function openHostActionMenu(host, triggerEl) {
-    activeHostMenuId = host.id;
-    picker.open({
-      title: host.name,
-      triggerEl: triggerEl,
-      value: "",
-      options: [
-        { value: "edit", label: "Host Settings", icon: "settings" },
-        { value: "remove", label: "Remove Host", icon: "trash-2", danger: true },
-      ],
-      onSelect: function (val) {
-        const target = hostStore.list().find(function (h) { return h.id === activeHostMenuId; });
-        if (!target) return;
-        if (val === "edit") {
-          openHostEditor(target);
-        } else if (val === "remove") {
-          hostStore.remove(target.id);
-          renderHosts();
-          showToast("Host Removed", target.name, false);
-        }
-      },
+  function renderHomeHeader() {
+    const hosts = hostStore.list();
+    const isSettings = currentView === "settings";
+
+    if (topBackButton) topBackButton.hidden = !isSettings;
+    if (topBrandPill) topBrandPill.hidden = !isSettings;
+    if (isSettings) {
+      if (topBackLabel) topBackLabel.textContent = "Home";
+      if (topTitle) topTitle.textContent = "Settings";
+      if (homeHostPill) homeHostPill.hidden = true;
+      if (homeNoHostPill) homeNoHostPill.hidden = true;
+      if (topAddHostBtn) topAddHostBtn.hidden = true;
+      if (topRefreshBtn) topRefreshBtn.hidden = true;
+      if (settingsButton) settingsButton.hidden = true;
+      return;
+    }
+
+    if (topAddHostBtn) {
+      topAddHostBtn.hidden = false;
+      // Adaptive + Add Host CTA: filled Iris when 0 hosts, subtle dark satin once paired
+      topAddHostBtn.classList.toggle("oneui-pill-accent", hosts.length === 0);
+    }
+    if (topRefreshBtn) topRefreshBtn.hidden = false;
+    if (settingsButton) settingsButton.hidden = false;
+
+    const current = resolveActiveHostRecord();
+    if (!current || hosts.length === 0) {
+      if (homeHostPill) homeHostPill.hidden = true;
+      if (homeNoHostPill) homeNoHostPill.hidden = false;
+      return;
+    }
+
+    if (homeNoHostPill) homeNoHostPill.hidden = true;
+    if (homeHostPill) {
+      homeHostPill.hidden = false;
+      const hasMulti = hosts.length > 1;
+      homeHostPill.classList.toggle("has-multiple", hasMulti);
+      homeHostPill.setAttribute(
+        "aria-label",
+        hasMulti ? "Switch gaming PC: " + current.name : "Host menu for " + current.name
+      );
+      if (homeHostChevron) {
+        homeHostChevron.hidden = !hasMulti;
+      }
+      if (homeHostName) {
+        homeHostName.textContent = current.name;
+      }
+      const pres = resolveHostStatusPresentation(current, hostStatusById[current.id]);
+      if (homeHostDot) {
+        homeHostDot.className = "host-pill-dot is-" + pres.tone;
+      }
+      if (homeHostSubtitle) {
+        homeHostSubtitle.textContent = pres.subtitle;
+      }
+    }
+  }
+
+  function renderSwitchHostModalList() {
+    if (!switchHostList) return;
+    const hosts = hostStore.list();
+    const current = resolveActiveHostRecord();
+    const selectedId = current ? current.id : "";
+    switchHostList.innerHTML = "";
+    cachedSwitchHostRows = [];
+
+    hosts.forEach(function (host) {
+      const isSelected = host.id === selectedId;
+      const pres = resolveHostStatusPresentation(host, hostStatusById[host.id]);
+      const addrLabel =
+        host.backend === BACKENDS.VIBEPOLLO_NATIVE
+          ? host.baseUrl
+          : "ws://" + host.host + ":" + String(host.port || 8000);
+
+      const wrap = document.createElement("div");
+      wrap.className = "switch-host-row-wrap";
+      wrap.setAttribute("role", "listitem");
+
+      const rowBtn = document.createElement("button");
+      rowBtn.type = "button";
+      rowBtn.className = "switch-host-row focusable" + (isSelected ? " is-active-host" : "");
+      rowBtn.setAttribute("data-host-id", host.id);
+      rowBtn.innerHTML =
+        '<span class="switch-host-badge" aria-hidden="true">' +
+        renderIcon("monitor", 18) +
+        "</span>" +
+        '<span class="switch-host-copy">' +
+        '<span class="switch-host-title-line">' +
+        '<span class="switch-host-name"></span>' +
+        (isSelected ? '<span class="switch-host-active-badge">Active</span>' : "") +
+        "</span>" +
+        '<span class="switch-host-sub-line">' +
+        '<span class="host-pill-dot is-' +
+        pres.tone +
+        '" aria-hidden="true"></span>' +
+        '<span class="switch-host-subtitle"></span>' +
+        "</span>" +
+        "</span>";
+
+      rowBtn.querySelector(".switch-host-name").textContent = host.name;
+      rowBtn.querySelector(".switch-host-subtitle").textContent =
+        pres.subtitle + " • " + addrLabel;
+
+      rowBtn.addEventListener("click", function () {
+        closeSwitchHostModal(false);
+        selectAndConnectHost(host);
+      });
+
+      const moreBtn = document.createElement("button");
+      moreBtn.type = "button";
+      moreBtn.className = "switch-host-more-btn focusable";
+      moreBtn.setAttribute("data-host-id", host.id);
+      moreBtn.setAttribute("aria-label", "Host Menu for " + host.name);
+      moreBtn.innerHTML = renderIcon("more-horizontal", 18);
+      moreBtn.addEventListener("click", function () {
+        openHostMenuModal(host, moreBtn, true);
+      });
+
+      wrap.appendChild(rowBtn);
+      wrap.appendChild(moreBtn);
+      switchHostList.appendChild(wrap);
+      cachedSwitchHostRows.push({ hostId: host.id, rowBtn: rowBtn, moreBtn: moreBtn });
     });
   }
 
-  function renderHosts() {
+  function openSwitchHostModal(triggerEl) {
     const hosts = hostStore.list();
-    gatewayGrid.innerHTML = "";
-    gatewayEmptyState.hidden = hosts.length > 0;
+    if (!switchHostModal || hosts.length === 0) return;
+    switchHostReturnFocus = triggerEl || document.activeElement || homeHostPill;
+    renderSwitchHostModalList();
+    switchHostModal.hidden = false;
+    syncBackgroundModalTrap();
+    updateControlHints();
 
-    hosts.forEach(function (host) {
-      const card = document.createElement("div");
-      card.className = "gateway-card";
-      card.setAttribute("data-host-id", host.id);
-
-      const isNative = host.backend === BACKENDS.VIBEPOLLO_NATIVE;
-      const isAuthed = isNative ? Boolean(host.apiToken) : Boolean(host.clientId);
-      const addrLabel = isNative
-        ? host.baseUrl
-        : "ws://" + host.host + ":" + String(host.port || 8000);
-      const isActiveHost = Boolean(activeHost && activeHost.id === host.id && activeConnectionInfo);
-      const runningApp = isActiveHost
-        ? activeApps.find(function (a) { return a.running; })
-        : null;
-
-      const statusText = isAuthed ? "Online" : isNative ? "Token Needed" : "Pair Required";
-      const statusClass = isAuthed ? "host-status-pill is-online" : "host-status-pill is-warn";
-      const quickLabel = runningApp ? "Resume" : "Desktop";
-
-      card.innerHTML =
-        '<div class="host-card-top">' +
-        '<div class="host-squircle-badge' + (isAuthed ? " is-authed" : "") + '">' +
-        (isAuthed ? renderIcon("monitor", 28) : renderIcon("lock", 28)) +
-        "</div>" +
-        '<div class="host-card-meta">' +
-        '<span class="gateway-name"></span>' +
-        '<span class="gateway-address"></span>' +
-        "</div>" +
-        '<button type="button" class="host-more-btn focusable" data-action="menu" aria-label="Host options">' +
-        renderIcon("more-horizontal", 20) +
-        "</button>" +
-        "</div>" +
-        '<div class="host-card-status-row">' +
-        '<span class="' + statusClass + '">' +
-        (isAuthed ? '<span class="status-dot" aria-hidden="true"></span>' : "") +
-        '<span class="host-status-text"></span>' +
-        "</span>" +
-        '<span class="host-proto-tag"></span>' +
-        "</div>" +
-        '<div class="host-card-actions">' +
-        '<button type="button" class="oneui-btn-secondary focusable" data-action="apps">Applications</button>' +
-        '<button type="button" class="oneui-btn-primary focusable" data-action="quick">' +
-        '<span class="ui-icon" aria-hidden="true">' + renderIcon("play", 15) + "</span>" +
-        "<span>" + quickLabel + "</span>" +
-        "</button>" +
-        "</div>";
-
-      card.querySelector(".gateway-name").textContent = host.name;
-      card.querySelector(".gateway-address").textContent = addrLabel;
-      card.querySelector(".host-status-text").textContent = statusText;
-      card.querySelector(".host-proto-tag").textContent = isNative ? "Vibepollo :47990" : "WS :8000";
-
-      card.addEventListener("click", function (ev) {
-        const actionBtn = ev.target && ev.target.closest ? ev.target.closest("[data-action]") : null;
-        const action = actionBtn ? actionBtn.getAttribute("data-action") : "apps";
-        if (action === "menu") {
-          openHostActionMenu(host, actionBtn);
-        } else if (action === "quick") {
-          quickLaunchHost(host);
-        } else {
-          connectToHost(host);
-        }
-      });
-
-      gatewayGrid.appendChild(card);
+    const current = resolveActiveHostRecord();
+    const match = cachedSwitchHostRows.find(function (r) {
+      return current && r.hostId === current.id;
     });
+    focusElementWithRing((match && match.rowBtn) || (cachedSwitchHostRows[0] && cachedSwitchHostRows[0].rowBtn) || switchHostCloseBtn);
+  }
+
+  function closeSwitchHostModal(shouldRestoreFocus) {
+    if (!switchHostModal || switchHostModal.hidden) return;
+    switchHostModal.hidden = true;
+    const restore = switchHostReturnFocus;
+    switchHostReturnFocus = null;
+    syncBackgroundModalTrap();
+    if (shouldRestoreFocus !== false) {
+      if (restore && typeof restore.focus === "function" && document.body.contains(restore) && !restore.hidden) {
+        focusElementWithRing(restore);
+      } else {
+        focusInitialForView(currentView);
+      }
+    }
+    updateControlHints();
+  }
+
+  function openHostMenuModal(host, triggerEl, fromSwitchModal) {
+    const fresh = (host && hostStore.find(host.id)) || host;
+    if (!hostMenuModal || !fresh) return;
+    activeHostMenuId = fresh.id;
+    hostMenuReturnFocus = triggerEl || document.activeElement || homeHostPill;
+    hostMenuOpenedFromSwitch = Boolean(fromSwitchModal);
+
+    const pres = resolveHostStatusPresentation(fresh, hostStatusById[fresh.id]);
+    const addrLabel =
+      fresh.backend === BACKENDS.VIBEPOLLO_NATIVE
+        ? fresh.baseUrl
+        : "ws://" + fresh.host + ":" + String(fresh.port || 8000);
+
+    if (hostMenuTitle) hostMenuTitle.textContent = fresh.name;
+    if (hostMenuSubtitle) hostMenuSubtitle.textContent = addrLabel + " • " + pres.subtitle;
+    if (hostMenuWakeSub) {
+      hostMenuWakeSub.textContent = fresh.macAddress
+        ? "Send Wake-on-LAN magic packet to " + fresh.macAddress
+        : "Send Wake-on-LAN packet (configure MAC in Edit Host first)";
+    }
+
+    hostMenuModal.hidden = false;
+    syncBackgroundModalTrap();
+    updateControlHints();
+    focusElementWithRing(hostMenuEditBtn || hostMenuCloseBtn);
+  }
+
+  function closeHostMenuModal(shouldRestoreFocus) {
+    if (!hostMenuModal || hostMenuModal.hidden) return;
+    hostMenuModal.hidden = true;
+    const restore = hostMenuReturnFocus;
+    const fromSwitch = hostMenuOpenedFromSwitch;
+    hostMenuReturnFocus = null;
+    hostMenuOpenedFromSwitch = false;
+    syncBackgroundModalTrap();
+    if (shouldRestoreFocus !== false) {
+      if (fromSwitch && switchHostModal && !switchHostModal.hidden) {
+        renderSwitchHostModalList();
+        const match = cachedSwitchHostRows.find(function (r) {
+          return r.hostId === activeHostMenuId;
+        });
+        focusElementWithRing((match && match.moreBtn) || (cachedSwitchHostRows[0] && cachedSwitchHostRows[0].rowBtn) || switchHostCloseBtn);
+      } else if (restore && typeof restore.focus === "function" && document.body.contains(restore) && !restore.hidden) {
+        focusElementWithRing(restore);
+      } else {
+        focusInitialForView(currentView);
+      }
+    }
+    updateControlHints();
+  }
+
+  async function triggerWakeHost(host) {
+    if (!host) return;
+    const mac = String(host.macAddress || "").trim();
+    if (!mac) {
+      showToast("Wake PC", "Configure a Wake-on-LAN MAC address in Edit Host first.", false);
+      return;
+    }
+    if (host.backend === BACKENDS.VIBEPOLLO_NATIVE && host.baseUrl) {
+      try {
+        const res = await fetch(host.baseUrl.replace(/\/+$/, "") + "/vibepollo-bridge/wol", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ macAddress: mac }),
+        });
+        if (res && res.ok) {
+          showToast("Wake PC", "Wake-on-LAN packet sent to " + mac + ".", false);
+          return;
+        }
+      } catch (_err) {}
+    }
+    showToast("Wake PC", "Wake-on-LAN requested for " + host.name + " (" + mac + ").", false);
+  }
+
+  function handleRePairHost(host) {
+    if (!host) return;
+    if (host.backend === BACKENDS.VIBEPOLLO_NATIVE) {
+      const updated = hostStore.upsert(
+        Object.assign({}, host, { apiToken: "" }),
+        { clearToken: true }
+      );
+      hostStatusById[host.id] = { state: "auth-needed" };
+      if (activeHost && activeHost.id === host.id) {
+        activeHost = updated;
+        if (activeTransport && typeof activeTransport.setApiToken === "function") {
+          activeTransport.setApiToken("");
+        }
+      }
+      renderHomeHeader();
+      closeHostMenuModal(false);
+      closeSwitchHostModal(false);
+      const looksLikeBridge =
+        /:47991\b/.test(host.baseUrl || "") || host.baseUrl === "/vibepollo-api";
+      if (looksLikeBridge) {
+        editingHostId = host.id;
+        qrPairModal.open(host.baseUrl, host.name);
+        syncBackgroundModalTrap();
+        updateControlHints();
+      } else {
+        openHostEditor(updated, homeHostPill);
+      }
+      showToast("Re-Pair Host", "Cleared saved credentials for " + host.name + ".", false);
+      return;
+    }
+
+    // WS Gateway: clear paired clientId / clientSecret and reconnect to trigger PIN pairing
+    const resetWs = hostStore.upsert(
+      Object.assign({}, host, { clientId: "", clientSecret: "" }),
+      { clearToken: true }
+    );
+    hostStatusById[host.id] = { state: "auth-needed" };
+    closeHostMenuModal(false);
+    closeSwitchHostModal(false);
+    if (resetWs) {
+      selectAndConnectHost(resetWs);
+    }
+  }
+
+  function handleRemoveHost(host) {
+    if (!host) return;
+    const wasActive = Boolean(activeHost && activeHost.id === host.id);
+    hostStore.remove(host.id);
+    delete hostStatusById[host.id];
+    closeHostMenuModal(false);
+
+    const remaining = hostStore.list();
+    if (remaining.length <= 1) {
+      closeSwitchHostModal(false);
+    } else if (switchHostModal && !switchHostModal.hidden) {
+      renderSwitchHostModalList();
+    }
+
+    showToast("Host Removed", host.name, false);
+
+    if (wasActive) {
+      if (activeTransport) {
+        try {
+          activeTransport.disconnect();
+        } catch (_err) {}
+        activeTransport = null;
+      }
+      activeConnectionInfo = null;
+      activeApps = [];
+      activeHost = remaining.length > 0 ? remaining[0] : null;
+      if (activeHost) {
+        hostStore.setSelectedHostId(activeHost.id);
+      }
+      initialAppsAutoFocused = false;
+      hideWatchdogBanner();
+      renderHomeHeader();
+      renderHomeContent();
+      if (activeHost) {
+        connectToHost(activeHost, { autoFocusApps: true });
+      } else {
+        focusInitialForView(currentView);
+      }
+    } else {
+      renderHomeHeader();
+      updateControlHints();
+    }
   }
 
   function updateHostModalVisibility() {
@@ -1538,15 +2205,16 @@ export function mountCynthiaApp(platformAdapter, mountOptions) {
     }
   }
 
-  function openHostEditor(existing) {
+  function openHostEditor(existing, triggerEl) {
     const freshExisting = existing ? hostStore.find(existing.id) || existing : null;
+    hostEditorReturnFocus = triggerEl || document.activeElement || topAddHostBtn;
     editingHostId = freshExisting ? freshExisting.id : null;
     editingHostExistingToken =
       freshExisting && typeof freshExisting.apiToken === "string"
         ? freshExisting.apiToken.trim()
         : "";
     editingTokenCleared = false;
-    hostModalHeading.textContent = freshExisting ? "Host Settings" : "Add Host";
+    hostModalHeading.textContent = freshExisting ? "Edit Host" : "Add Host";
     hostModalError.hidden = true;
 
     const hasDevProxy = typeof __VIBEPOLLO_DEV_PROXY__ !== "undefined" && __VIBEPOLLO_DEV_PROXY__;
@@ -1555,6 +2223,7 @@ export function mountCynthiaApp(platformAdapter, mountOptions) {
       hostNameInput.value = freshExisting.name || "";
       hostUrlInput.value = freshExisting.baseUrl || "";
       hostTokenInput.value = "";
+      if (hostMacInput) hostMacInput.value = freshExisting.macAddress || "";
       hostWsIpInput.value = freshExisting.host || "192.168.1.100";
       hostWsPortInput.value = String(freshExisting.port || 8000);
     } else {
@@ -1562,6 +2231,7 @@ export function mountCynthiaApp(platformAdapter, mountOptions) {
       hostNameInput.value = hasDevProxy ? "Vibepollo (Tailscale Proxy)" : "Vibepollo PC";
       hostUrlInput.value = hasDevProxy ? "/vibepollo-api" : "";
       hostTokenInput.value = "";
+      if (hostMacInput) hostMacInput.value = "";
       hostWsIpInput.value = "";
       hostWsPortInput.value = "8000";
     }
@@ -1584,10 +2254,12 @@ export function mountCynthiaApp(platformAdapter, mountOptions) {
     manualTokenFallbackUrl = "";
     updateHostModalVisibility();
     hostModal.hidden = false;
+    syncBackgroundModalTrap();
+    updateControlHints();
     focusElementWithRing(hostNameInput);
   }
 
-  function closeHostEditor() {
+  function closeHostEditor(shouldRestoreFocus) {
     lanScanGeneration += 1;
     lanScanRunning = false;
     qrPairModal.close(false);
@@ -1598,6 +2270,17 @@ export function mountCynthiaApp(platformAdapter, mountOptions) {
     editingHostId = null;
     editingHostExistingToken = "";
     editingTokenCleared = false;
+    const restore = hostEditorReturnFocus;
+    hostEditorReturnFocus = null;
+    syncBackgroundModalTrap();
+    if (shouldRestoreFocus !== false) {
+      if (restore && typeof restore.focus === "function" && document.body.contains(restore) && !restore.hidden) {
+        focusElementWithRing(restore);
+      } else {
+        focusInitialForView(currentView);
+      }
+    }
+    updateControlHints();
   }
 
   function startBridgeQrPairing(overrideUrl, overrideName) {
@@ -1617,6 +2300,8 @@ export function mountCynthiaApp(platformAdapter, mountOptions) {
       (overrideName !== undefined ? overrideName : hostNameInput ? hostNameInput.value : "").trim() ||
       "Vibepollo PC";
     qrPairModal.open(normalizedUrl, nameHint);
+    syncBackgroundModalTrap();
+    updateControlHints();
   }
 
   async function runLanBridgeScan() {
@@ -1719,12 +2404,14 @@ export function mountCynthiaApp(platformAdapter, mountOptions) {
         return;
       }
       shouldClearToken = Boolean(editingTokenCleared && !typedToken);
+      const macVal = hostMacInput ? hostMacInput.value.trim() : "";
       candidate = {
         id: editingHostId || undefined,
         backend: BACKENDS.VIBEPOLLO_NATIVE,
         name: name,
         baseUrl: baseUrl,
         apiToken: nextToken,
+        macAddress: macVal,
       };
     } else {
       const host = hostWsIpInput.value.trim();
@@ -1740,25 +2427,40 @@ export function mountCynthiaApp(platformAdapter, mountOptions) {
         name: name,
         host: host,
         port: port,
+        macAddress: hostMacInput ? hostMacInput.value.trim() : "",
       };
     }
 
-    const saved = hostStore.upsert(candidate, { clearToken: shouldClearToken });
+    const saved = hostStore.upsert(candidate, {
+      clearToken: shouldClearToken,
+      clearMacAddress: Boolean(hostMacInput && !hostMacInput.value.trim()),
+    });
     if (!saved) {
       hostModalError.textContent = "Invalid host settings.";
       hostModalError.hidden = false;
       return;
     }
-    // Immediately sync in-memory activeHost & activeTransport Bearer token
-    if (activeHost && (activeHost.id === saved.id || activeHost.baseUrl === saved.baseUrl)) {
+    const isNewOrActive =
+      !activeHost || activeHost.id === saved.id || activeHost.baseUrl === saved.baseUrl;
+    if (isNewOrActive) {
       activeHost = saved;
+      hostStore.setSelectedHostId(saved.id);
       if (activeTransport && typeof activeTransport.setApiToken === "function") {
         activeTransport.setApiToken(saved.apiToken || "");
       }
     }
-    closeHostEditor();
-    renderHosts();
+    closeHostEditor(false);
+    closeHostMenuModal(false);
+    closeSwitchHostModal(false);
+    renderHomeHeader();
+    renderHomeContent();
     showToast("Host Saved", saved.name, false);
+    if (isNewOrActive) {
+      initialAppsAutoFocused = false;
+      connectToHost(saved, { autoFocusApps: true });
+    } else {
+      focusInitialForView(currentView);
+    }
   }
 
   function openConflictModal(app, conflictErr) {
@@ -1775,13 +2477,17 @@ export function mountCynthiaApp(platformAdapter, mountOptions) {
       (conflictErr && (conflictErr.serverError || conflictErr.message)) ||
       "RTSP session already active";
     conflictModal.hidden = false;
+    syncBackgroundModalTrap();
+    updateControlHints();
     focusElementWithRing(conflictForceBtn);
   }
 
   function closeConflictModal() {
     conflictModal.hidden = true;
     pendingConflictApp = null;
+    syncBackgroundModalTrap();
     focusInitialForView(currentView);
+    updateControlHints();
   }
 
   function openDisplayLockModal(app, err, permissionNote) {
@@ -1801,13 +2507,17 @@ export function mountCynthiaApp(platformAdapter, mountOptions) {
       displayLockPermNote.hidden = true;
     }
     displayLockModal.hidden = false;
+    syncBackgroundModalTrap();
+    updateControlHints();
     focusElementWithRing(displayLockRestartBtn);
   }
 
   function closeDisplayLockModal() {
     displayLockModal.hidden = true;
     pendingDisplayLockApp = null;
+    syncBackgroundModalTrap();
     focusInitialForView(currentView);
+    updateControlHints();
   }
 
   async function forceRestartAndRetryApp() {
@@ -1836,7 +2546,7 @@ export function mountCynthiaApp(platformAdapter, mountOptions) {
     } catch (err) {
       isLaunching = false;
       launchingScreen.hidden = true;
-      setView("apps", false);
+      setView("home", false);
       if (err && err.isPermissionDenied) {
         openDisplayLockModal(
           app,
@@ -1875,7 +2585,7 @@ export function mountCynthiaApp(platformAdapter, mountOptions) {
     } catch (err) {
       isLaunching = false;
       launchingScreen.hidden = true;
-      setView("apps", false);
+      setView("home", false);
       showToast("Force quit failed", String((err && err.message) || err), true);
     }
   }
@@ -1954,55 +2664,76 @@ export function mountCynthiaApp(platformAdapter, mountOptions) {
     return info;
   }
 
-  async function connectToHost(host) {
+  async function connectToHost(host, options) {
+    const opts = options || {};
+    if (!host) {
+      renderHomeHeader();
+      renderHomeContent();
+      return;
+    }
+    const myGen = ++connectGeneration;
+    activeHost = host;
+    hostStore.setSelectedHostId(host.id);
+    hostStatusById[host.id] = { state: "connecting" };
     hideWatchdogBanner();
-    setStatusMessage("Connecting to " + host.name + "…", false);
+    renderHomeHeader();
+    renderHomeContent();
+
     try {
       await establishHostConnection(host);
-      setStatusMessage("", false);
-      if (appsHostStatus) {
-        appsHostStatus.hidden = false;
+      if (myGen !== connectGeneration) return;
+      hostStatusById[host.id] = { state: "online" };
+      renderHomeHeader();
+      renderHomeContent();
+
+      if (
+        currentView === "home" &&
+        !isStreaming &&
+        !isLaunching &&
+        !isOverlayOpen()
+      ) {
+        const firstTile = cachedQuickCards[0] || cachedPosterCards[0];
+        if (firstTile && (opts.autoFocusApps || !initialAppsAutoFocused)) {
+          focusElementWithRing(firstTile);
+          initialAppsAutoFocused = true;
+        }
       }
-      setView("apps", false);
+      updateControlHints();
     } catch (err) {
+      if (myGen !== connectGeneration) return;
       pairModal.hidden = true;
       if (err && err.isVibepolloDown) {
+        hostStatusById[host.id] = { state: "bridge-only", detail: err.message };
+        renderHomeHeader();
+        renderHomeContent();
         showWatchdogBanner(host, "connect", err.message);
-        showToast("Waiting for Vibepollo", err.message, false);
+        if (!opts.silent) {
+          showToast("Waiting for Vibepollo", err.message, false);
+        }
         return;
       }
-      setStatusMessage(String((err && err.message) || err), true);
-      showToast("Connection Failed", String((err && err.message) || err), true);
+      const isAuthErr = Boolean(err && (err.status === 401 || err.status === 403));
+      hostStatusById[host.id] = {
+        state: isAuthErr ? "auth-needed" : "offline",
+        detail: String((err && err.message) || err),
+      };
+      renderHomeHeader();
+      renderHomeContent();
+      if (!opts.silent) {
+        showToast("Connection Failed", String((err && err.message) || err), true);
+      }
+      updateControlHints();
     }
   }
 
-  async function quickLaunchHost(host) {
-    hideWatchdogBanner();
-    setStatusMessage("Preparing " + host.name + "…", false);
-    try {
-      await establishHostConnection(host);
-      setStatusMessage("", false);
-      const running = activeApps.find(function (a) { return a.running; });
-      const desktop = activeApps.find(function (a) {
-        return String(a.title || "").toLowerCase().indexOf("desktop") !== -1;
-      });
-      const target = running || desktop || activeApps[0];
-      if (!target) {
-        setView("apps", false);
-        showToast("No Apps", "No applications returned by host.", true);
-        return;
-      }
-      await launchApp(target, { resume: Boolean(running) });
-    } catch (err) {
-      pairModal.hidden = true;
-      if (err && err.isVibepolloDown) {
-        showWatchdogBanner(host, "quick", err.message);
-        showToast("Waiting for Vibepollo", err.message, false);
-        return;
-      }
-      setStatusMessage(String((err && err.message) || err), true);
-      showToast("Quick Launch Failed", String((err && err.message) || err), true);
-    }
+  function selectAndConnectHost(host) {
+    if (!host) return;
+    activeHost = host;
+    hostStore.setSelectedHostId(host.id);
+    activeApps = [];
+    activeConnectionInfo = null;
+    initialAppsAutoFocused = false;
+    connectToHost(host, { autoFocusApps: true });
   }
 
   async function refreshAppsFromHost() {
@@ -2011,94 +2742,234 @@ export function mountCynthiaApp(platformAdapter, mountOptions) {
       const live = await activeTransport.getApps();
       if (live && Array.isArray(live.apps)) {
         activeApps = live.apps;
-        if (currentView === "apps") {
-          renderApps();
-        } else if (currentView === "hosts") {
-          renderHosts();
+        if (activeHost) {
+          hostStatusById[activeHost.id] = { state: "online" };
         }
+        renderHomeHeader();
+        if (currentView === "home") {
+          renderHomeContent();
+        }
+        updateControlHints();
       }
     } catch (_err) {}
   }
 
   async function refreshCurrentHubView() {
-    if (currentView === "apps" && activeHost) {
-      showToast("Refreshing", "Reloading apps from " + activeHost.name + "…", false);
-      await refreshAppsFromHost();
-    } else if (activeHost) {
-      showToast("Refreshing", "Updating host status…", false);
-      await refreshAppsFromHost();
-    } else {
-      renderHosts();
-      showToast("Refreshed", "Host list updated.", false);
+    const current = resolveActiveHostRecord();
+    if (!current) {
+      renderHomeHeader();
+      renderHomeContent();
+      showToast("No Gaming PCs", "Add a Gaming PC to load applications.", false);
+      return;
     }
+    showToast("Refreshing", "Reloading apps from " + current.name + "…", false);
+    if (activeTransport && hostStatusById[current.id] && hostStatusById[current.id].state === "online") {
+      try {
+        await refreshAppsFromHost();
+        return;
+      } catch (_err) {}
+    }
+    await connectToHost(current, { autoFocusApps: false });
   }
 
-  function renderApps() {
-    applicationsGrid.innerHTML = "";
-    cachedAppCards = [];
-    activeApps.forEach(function (app) {
-      const btn = document.createElement("button");
-      btn.type = "button";
-      btn.className = "app-card focusable";
-      btn.setAttribute("data-app-id", String(app.id));
+  function createQuickLaunchCard(app) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "quick-launch-card focusable" + (app.running ? " is-running" : "");
+    btn.setAttribute("role", "listitem");
+    btn.setAttribute("data-app-id", String(app.id));
 
-      const fallback = getAppFallbackArtwork(app);
-      const runningBadge = app.running
-        ? '<span class="app-running-badge"><span class="status-dot" aria-hidden="true"></span><span>Running</span></span>'
-        : "";
-      const runningDim = app.running
-        ? '<div class="app-card-running-dim"><div class="app-play-circle">' + renderIcon("play", 24) + "</div></div>"
-        : "";
-      const subTag = app.remoteSession
-        ? '<span class="app-card-subtag">' + app.remoteSession + "</span>"
-        : app.running
-          ? '<span class="app-card-subtag">Resume</span>'
-          : "";
+    const capTag = resolveAppCapabilityTag(app);
+    const iconName = getQuickLaunchIconName(app);
+    let subHtml = "";
+    if (app.running) {
+      subHtml =
+        '<span class="quick-launch-running-row">' +
+        '<span class="quick-launch-running-dot" aria-hidden="true"></span>' +
+        "<span>Running</span>" +
+        "</span>";
+    } else if (capTag) {
+      subHtml = '<span class="quick-launch-cap-tag">' + capTag + "</span>";
+    }
 
-      btn.innerHTML =
-        '<div class="app-card-artwork">' +
-        '<div class="app-card-fallback">' +
-        fallback.svg +
-        '<span class="app-card-fallback-tag"></span>' +
-        "</div>" +
-        runningBadge +
-        runningDim +
-        "</div>" +
-        '<div class="app-card-footer">' +
-        '<span class="app-card-title"></span>' +
-        subTag +
-        "</div>";
+    btn.innerHTML =
+      '<span class="quick-launch-icon-box" aria-hidden="true">' +
+      renderIcon(iconName, 19) +
+      "</span>" +
+      '<span class="quick-launch-copy">' +
+      '<span class="quick-launch-title"></span>' +
+      subHtml +
+      "</span>";
 
-      btn.querySelector(".app-card-fallback-tag").textContent = fallback.tag;
-      btn.querySelector(".app-card-title").textContent = app.title;
+    btn.querySelector(".quick-launch-title").textContent = app.title;
+    btn.addEventListener("click", function () {
+      launchApp(app);
+    });
+    return btn;
+  }
 
-      btn.addEventListener("click", function () {
-        launchApp(app);
+  function createAppPosterCard(app) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "app-card focusable";
+    btn.setAttribute("data-app-id", String(app.id));
+
+    const fallback = getAppFallbackArtwork(app);
+    const capTag = resolveAppCapabilityTag(app);
+    const runningBadge = app.running
+      ? '<span class="app-running-badge"><span class="status-dot" aria-hidden="true"></span><span>Running</span></span>'
+      : "";
+    const runningDim = app.running
+      ? '<div class="app-card-running-dim"><div class="app-play-circle">' + renderIcon("play", 24) + "</div></div>"
+      : "";
+    const subTag = capTag
+      ? '<span class="app-card-subtag">' + capTag + "</span>"
+      : "";
+
+    btn.innerHTML =
+      '<div class="app-card-artwork">' +
+      '<div class="app-card-fallback">' +
+      fallback.svg +
+      '<span class="app-card-fallback-tag"></span>' +
+      "</div>" +
+      runningBadge +
+      runningDim +
+      "</div>" +
+      '<div class="app-card-footer">' +
+      '<span class="app-card-title"></span>' +
+      subTag +
+      "</div>";
+
+    btn.querySelector(".app-card-fallback-tag").textContent = fallback.tag;
+    btn.querySelector(".app-card-title").textContent = app.title;
+
+    btn.addEventListener("click", function () {
+      launchApp(app);
+    });
+
+    if (app.artworkAvailable && activeTransport && activeTransport.fetchAppCover) {
+      activeTransport.fetchAppCover(app).then(function (objectUrl) {
+        if (!objectUrl || !btn.isConnected) return;
+        const art = btn.querySelector(".app-card-artwork");
+        const img = document.createElement("img");
+        img.alt = "";
+        img.decoding = "async";
+        img.width = 240;
+        img.height = 360;
+        img.onload = function () {
+          const fb = art.querySelector(".app-card-fallback");
+          if (fb) fb.hidden = true;
+        };
+        img.onerror = function () {
+          if (img.parentNode) img.parentNode.removeChild(img);
+        };
+        img.src = objectUrl;
+        art.insertBefore(img, art.firstChild);
       });
-      applicationsGrid.appendChild(btn);
-      cachedAppCards.push(btn);
+    }
 
-      if (app.artworkAvailable && activeTransport && activeTransport.fetchAppCover) {
-        activeTransport.fetchAppCover(app).then(function (objectUrl) {
-          if (!objectUrl || !btn.isConnected) return;
-          const art = btn.querySelector(".app-card-artwork");
-          const img = document.createElement("img");
-          img.alt = "";
-          img.decoding = "async";
-          img.width = 240;
-          img.height = 307;
-          img.onload = function () {
-            const fb = art.querySelector(".app-card-fallback");
-            if (fb) fb.hidden = true;
-          };
-          img.onerror = function () {
-            if (img.parentNode) img.parentNode.removeChild(img);
-          };
-          img.src = objectUrl;
-          art.insertBefore(img, art.firstChild);
+    return btn;
+  }
+
+  function renderHomeContent() {
+    const hosts = hostStore.list();
+    cachedQuickCards = [];
+    cachedPosterCards = [];
+
+    if (hosts.length === 0) {
+      if (homeEmptyState) homeEmptyState.hidden = false;
+      if (homeNoAppsState) homeNoAppsState.hidden = true;
+      if (homeUtilitiesShelf) {
+        homeUtilitiesShelf.hidden = true;
+        homeUtilitiesShelf.innerHTML = "";
+      }
+      if (homeAdaptiveLibrary) homeAdaptiveLibrary.hidden = true;
+      return;
+    }
+
+    if (homeEmptyState) homeEmptyState.hidden = true;
+
+    if (activeApps.length === 0) {
+      if (homeUtilitiesShelf) {
+        homeUtilitiesShelf.hidden = true;
+        homeUtilitiesShelf.innerHTML = "";
+      }
+      if (homeAdaptiveLibrary) homeAdaptiveLibrary.hidden = true;
+      if (homeNoAppsState) {
+        homeNoAppsState.hidden = false;
+        const current = resolveActiveHostRecord();
+        const st = current ? hostStatusById[current.id] : null;
+        if (st && st.state === "connecting") {
+          if (homeNoAppsTitle) homeNoAppsTitle.textContent = "Connecting to " + current.name + "…";
+          if (homeNoAppsMsg) homeNoAppsMsg.textContent = "Loading applications and games from your Gaming PC.";
+        } else if (st && st.state === "auth-needed") {
+          if (homeNoAppsTitle) homeNoAppsTitle.textContent = "Pairing Required";
+          if (homeNoAppsMsg) {
+            homeNoAppsMsg.textContent =
+              st.detail || "Open Host Menu to pair via QR / PIN or update your API token.";
+          }
+        } else if (st && (st.state === "offline" || st.state === "bridge-only")) {
+          if (homeNoAppsTitle) homeNoAppsTitle.textContent = current.name + " is Offline";
+          if (homeNoAppsMsg) {
+            homeNoAppsMsg.textContent =
+              st.detail || "Select Refresh Applications to retry, or open Host Menu to Wake PC / edit settings.";
+          }
+        } else {
+          if (homeNoAppsTitle) homeNoAppsTitle.textContent = "No Applications Loaded";
+          if (homeNoAppsMsg) {
+            homeNoAppsMsg.textContent =
+              "Select Refresh Applications to reload from " + (current ? current.name : "your host") + ".";
+          }
+        }
+      }
+      return;
+    }
+
+    if (homeNoAppsState) homeNoAppsState.hidden = true;
+    const partitioned = partitionAppLibrary(activeApps);
+
+    if (!partitioned.hasSyncedGames) {
+      // Utilities & Launchers ONLY: single clean poster shelf with NO "Applications" heading
+      if (homeAdaptiveLibrary) homeAdaptiveLibrary.hidden = true;
+      if (quickLaunchStrip) quickLaunchStrip.innerHTML = "";
+      if (gamesPosterGrid) gamesPosterGrid.innerHTML = "";
+      if (homeUtilitiesShelf) {
+        homeUtilitiesShelf.hidden = false;
+        homeUtilitiesShelf.innerHTML = "";
+        partitioned.utilities.forEach(function (app) {
+          const card = createAppPosterCard(app);
+          homeUtilitiesShelf.appendChild(card);
+          cachedPosterCards.push(card);
         });
       }
-    });
+      return;
+    }
+
+    // Adaptive Two-Tier Layout: 1-Row Quick-Launch Strip + Synced "Games" 2:3 Poster Grid
+    if (homeUtilitiesShelf) {
+      homeUtilitiesShelf.hidden = true;
+      homeUtilitiesShelf.innerHTML = "";
+    }
+    if (homeAdaptiveLibrary) homeAdaptiveLibrary.hidden = false;
+
+    if (quickLaunchStrip) {
+      quickLaunchStrip.innerHTML = "";
+      quickLaunchStrip.hidden = partitioned.utilities.length === 0;
+      partitioned.utilities.forEach(function (app) {
+        const qCard = createQuickLaunchCard(app);
+        quickLaunchStrip.appendChild(qCard);
+        cachedQuickCards.push(qCard);
+      });
+    }
+
+    if (gamesPosterGrid) {
+      gamesPosterGrid.innerHTML = "";
+      partitioned.games.forEach(function (app) {
+        const pCard = createAppPosterCard(app);
+        gamesPosterGrid.appendChild(pCard);
+        cachedPosterCards.push(pCard);
+      });
+    }
   }
 
   function updateConnectionInfoUi(webrtcState) {
@@ -2345,7 +3216,7 @@ export function mountCynthiaApp(platformAdapter, mountOptions) {
           if (state === "connected") {
             isLaunching = false;
             launchingScreen.hidden = true;
-            setView("apps", true);
+            setView("home", true);
           } else if (state === "failed") {
             showToast("WebRTC Failed", "Peer connection failed.", true);
             stopStream(false);
@@ -2386,16 +3257,16 @@ export function mountCynthiaApp(platformAdapter, mountOptions) {
       isLaunching = false;
       launchingScreen.hidden = true;
       if (err && err.isDisplayLockError) {
-        setView("apps", false);
+        setView("home", false);
         openDisplayLockModal(app, err, "");
         return;
       }
       if (err && err.isSessionConflict) {
-        setView("apps", false);
+        setView("home", false);
         openConflictModal(app, err);
         return;
       }
-      setView("apps", false);
+      setView("home", false);
       showToast("Launch Failed", String((err && err.message) || err), true);
     }
   }
@@ -2408,7 +3279,7 @@ export function mountCynthiaApp(platformAdapter, mountOptions) {
         await activeTransport.stopSession();
       } catch (_err) {}
     }
-    setView("apps", false);
+    setView("home", false);
   }
 
   async function stopStream(quitHostApp) {
@@ -2444,35 +3315,141 @@ export function mountCynthiaApp(platformAdapter, mountOptions) {
     activeStreamApp = null;
     updateConnectionInfoUi("Idle");
     await refreshAppsFromHost();
-    setView("apps", false);
+    setView("home", false);
   }
 
-  // Wire Floating Top Bar & Empty State
+  // Wire Unified Top Header Bar, Empty States & Host Management Modals
   topBackButton.addEventListener("click", handleBackAction);
-  topAddHostBtn.addEventListener("click", function () {
-    openHostEditor(null);
-  });
-  emptyAddHostBtn.addEventListener("click", function () {
-    openHostEditor(null);
-  });
-  if (watchdogRetryBtn) {
-    watchdogRetryBtn.addEventListener("click", function () {
-      const retry = pendingWatchdogRetry;
-      if (!retry || !retry.host) {
-        hideWatchdogBanner();
-        return;
-      }
-      if (retry.mode === "quick") {
-        quickLaunchHost(retry.host);
-      } else {
-        connectToHost(retry.host);
+  if (homeHostPill) {
+    homeHostPill.addEventListener("click", function () {
+      const hosts = hostStore.list();
+      if (hosts.length > 1) {
+        openSwitchHostModal(homeHostPill);
+      } else if (hosts.length === 1) {
+        openHostMenuModal(hosts[0], homeHostPill, false);
       }
     });
   }
+  topAddHostBtn.addEventListener("click", function () {
+    openHostEditor(null, topAddHostBtn);
+  });
+  if (topRefreshBtn) {
+    topRefreshBtn.addEventListener("click", function () {
+      refreshCurrentHubView();
+    });
+  }
+  emptyAddHostBtn.addEventListener("click", function () {
+    openHostEditor(null, emptyAddHostBtn);
+  });
+  if (emptyRefreshAppsBtn) {
+    emptyRefreshAppsBtn.addEventListener("click", function () {
+      refreshCurrentHubView();
+    });
+  }
+  if (emptyHostMenuBtn) {
+    emptyHostMenuBtn.addEventListener("click", function () {
+      const current = resolveActiveHostRecord();
+      if (current) {
+        openHostMenuModal(current, emptyHostMenuBtn, false);
+      }
+    });
+  }
+  if (watchdogRetryBtn) {
+    watchdogRetryBtn.addEventListener("click", function () {
+      const retry = pendingWatchdogRetry;
+      const target = (retry && retry.host) || resolveActiveHostRecord();
+      if (!target) {
+        hideWatchdogBanner();
+        return;
+      }
+      connectToHost(target, { autoFocusApps: true });
+    });
+  }
   settingsButton.addEventListener("click", function () {
-    previousView = currentView === "settings" ? "hosts" : currentView;
     setView("settings", false);
   });
+
+  // Wire Switch Gaming PC Modal
+  if (switchHostCloseBtn) {
+    switchHostCloseBtn.addEventListener("click", function () {
+      closeSwitchHostModal(true);
+    });
+  }
+  if (switchHostAddBtn) {
+    switchHostAddBtn.addEventListener("click", function () {
+      closeSwitchHostModal(false);
+      openHostEditor(null, homeHostPill);
+    });
+  }
+  if (switchHostModal) {
+    switchHostModal.addEventListener("click", function (ev) {
+      if (ev.target === switchHostModal) {
+        closeSwitchHostModal(true);
+      }
+    });
+  }
+
+  // Wire Host Menu Modal
+  if (hostMenuCloseBtn) {
+    hostMenuCloseBtn.addEventListener("click", function () {
+      closeHostMenuModal(true);
+    });
+  }
+  if (hostMenuEditBtn) {
+    hostMenuEditBtn.addEventListener("click", function () {
+      const target = activeHostMenuId ? hostStore.find(activeHostMenuId) : resolveActiveHostRecord();
+      closeHostMenuModal(false);
+      closeSwitchHostModal(false);
+      if (target) {
+        openHostEditor(target, homeHostPill);
+      }
+    });
+  }
+  if (hostMenuRepairBtn) {
+    hostMenuRepairBtn.addEventListener("click", function () {
+      const target = activeHostMenuId ? hostStore.find(activeHostMenuId) : resolveActiveHostRecord();
+      if (target) {
+        handleRePairHost(target);
+      }
+    });
+  }
+  if (hostMenuWakeBtn) {
+    hostMenuWakeBtn.addEventListener("click", function () {
+      const target = activeHostMenuId ? hostStore.find(activeHostMenuId) : resolveActiveHostRecord();
+      if (target) {
+        triggerWakeHost(target);
+      }
+    });
+  }
+  if (hostMenuRemoveBtn) {
+    hostMenuRemoveBtn.addEventListener("click", function () {
+      const target = activeHostMenuId ? hostStore.find(activeHostMenuId) : resolveActiveHostRecord();
+      if (target) {
+        handleRemoveHost(target);
+      }
+    });
+  }
+  if (hostMenuModal) {
+    hostMenuModal.addEventListener("click", function (ev) {
+      if (ev.target === hostMenuModal) {
+        closeHostMenuModal(true);
+      }
+    });
+  }
+
+  // Wire Host Editor Close Button & Backdrop
+  if (hostEditorCloseBtn) {
+    hostEditorCloseBtn.addEventListener("click", function () {
+      closeHostEditor(true);
+    });
+  }
+  if (hostModal) {
+    hostModal.addEventListener("click", function (ev) {
+      if (ev.target === hostModal) {
+        closeHostEditor(true);
+      }
+    });
+  }
 
   // Wire Host Editor Modal (One UI Segmented Backend + Scan LAN)
   if (hostBackendSegment) {
@@ -2509,7 +3486,9 @@ export function mountCynthiaApp(platformAdapter, mountOptions) {
       focusElementWithRing(hostTokenInput);
     });
   }
-  hostModalCancel.addEventListener("click", closeHostEditor);
+  hostModalCancel.addEventListener("click", function () {
+    closeHostEditor(true);
+  });
   hostModalSave.addEventListener("click", saveHostFromModal);
 
   // Wire Conflict, Display-Lock, Pair & Exit Modals
@@ -2712,6 +3691,8 @@ export function mountCynthiaApp(platformAdapter, mountOptions) {
 
   openRemapperSettingsBtn.addEventListener("click", function () {
     remapperModal.open();
+    syncBackgroundModalTrap();
+    updateControlHints();
   });
 
   playbackPrompt.addEventListener("click", tryPlayVideo);
@@ -2735,13 +3716,6 @@ export function mountCynthiaApp(platformAdapter, mountOptions) {
     }
 
     if (isTyping) return;
-
-    // Desktop keyboard shortcut for Hub Radial Menu (Tab or M)
-    if (!isStreaming && !isLaunching && !isOverlayOpen() && (ev.key === "Tab" || ev.key === "m" || ev.key === "M")) {
-      ev.preventDefault();
-      openHubRadialMenu();
-      return;
-    }
 
     if (isStreaming && !isOverlayOpen()) {
       const ge = activeTransport && activeTransport.getGamepadEngine && activeTransport.getGamepadEngine();
@@ -2770,19 +3744,46 @@ export function mountCynthiaApp(platformAdapter, mountOptions) {
     }
   });
 
-  // Host store hydrates automatically from `cynthia_tizen_hosts_v1` (with migration &
+  // Resolve any legacy `/hosts` or `#hosts` route cleanly to the unified Home view.
+  normalizeLegacyHomeRoute();
+  if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+    const onLegacyRouteEvent = function () {
+      if (normalizeLegacyHomeRoute() && !isStreaming && !isLaunching) {
+        setView("home", false);
+      }
+    };
+    window.addEventListener("hashchange", onLegacyRouteEvent, false);
+    window.addEventListener("popstate", onLegacyRouteEvent, false);
+  }
+
+  function reloadHostsAndConnect() {
+    const current = resolveActiveHostRecord();
+    renderHomeHeader();
+    renderHomeContent();
+    if (current) {
+      connectToHost(current, { autoFocusApps: !initialAppsAutoFocused, silent: true });
+    } else if (currentView === "home" && !isOverlayOpen()) {
+      focusInitialForView("home");
+    }
+  }
+
+  // Host store hydrates automatically from platform storage (with migration &
   // non-destructive dev-proxy seeding only when no hosts exist).
   applyDynamicCapabilitiesToSettings();
   syncSettingsUi();
-  setView("hosts", false);
+  setView("home", false);
+
+  const initialHost = resolveActiveHostRecord();
+  if (initialHost) {
+    connectToHost(initialHost, { autoFocusApps: true, silent: true });
+  }
 
   // Non-destructive pre-pair hook: silently checks for `./bootstrap-host.json`
   // embedded in bridge-signed TV packages without blocking initial render.
   loadBootstrapHostFromUrl(hostStore)
     .then(function (result) {
-      if (result && result.applied && currentView === "hosts") {
-        renderHosts();
-        focusInitialForView("hosts");
+      if (result && result.applied && currentView === "home") {
+        reloadHostsAndConnect();
       }
     })
     .catch(function () {});
@@ -2792,5 +3793,6 @@ export function mountCynthiaApp(platformAdapter, mountOptions) {
     hostStore: hostStore,
     profileStore: profileStore,
     coverCache: coverCache,
+    reloadHosts: reloadHostsAndConnect,
   };
 }

@@ -197,33 +197,60 @@ export function findNextFocusInRows(rows, currentEl, direction) {
   return best;
 }
 
-export function activeScopeRoot() {
-  // Ordered strictly from topmost modal/popover down to main shell.
-  const modalIds = [
-    "picker-popover",
-    "soft-keyboard-dialog",
-    "remapper-dialog",
-    "pc-toolbox-modal",
-    "exit-app-dialog",
-    "display-lock-dialog",
-    "session-conflict-dialog",
-    "bridge-pair-dialog",
-    "host-editor-dialog",
-    "gateway-pair-dialog",
-    "quick-settings-drawer",
-    "stream-menu",
-  ];
-  for (let i = 0; i < modalIds.length; i += 1) {
-    const m = document.getElementById(modalIds[i]);
+export const MODAL_SCOPE_IDS = [
+  "picker-popover",
+  "soft-keyboard-dialog",
+  "remapper-dialog",
+  "pc-toolbox-modal",
+  "exit-app-dialog",
+  "display-lock-dialog",
+  "session-conflict-dialog",
+  "bridge-pair-dialog",
+  "host-editor-dialog",
+  "host-menu-dialog",
+  "switch-host-dialog",
+  "gateway-pair-dialog",
+  "quick-settings-drawer",
+  "stream-menu",
+];
+
+export function activeModalRoot() {
+  for (let i = 0; i < MODAL_SCOPE_IDS.length; i += 1) {
+    const m = document.getElementById(MODAL_SCOPE_IDS[i]);
     if (m && !m.hidden) {
       return m;
     }
+  }
+  return null;
+}
+
+export function activeScopeRoot() {
+  const modal = activeModalRoot();
+  if (modal) {
+    return modal;
   }
   const home = document.getElementById("home-screen");
   if (home && !home.hidden) {
     return home;
   }
   return document.body;
+}
+
+function collectScopeFocusables(root) {
+  if (!root || typeof root.querySelectorAll !== "function") return [];
+  const rawNodes = Array.prototype.slice.call(
+    root.querySelectorAll(".focusable, button, input, select")
+  );
+  const seen = [];
+  const out = [];
+  for (let i = 0; i < rawNodes.length; i += 1) {
+    const node = rawNodes[i];
+    if (seen.indexOf(node) !== -1) continue;
+    seen.push(node);
+    if (!isVisibleFocusable(node)) continue;
+    out.push(node);
+  }
+  return out;
 }
 
 function stepRangeInput(inputEl, direction) {
@@ -321,6 +348,7 @@ export function createUiGamepadNavigator(options) {
   const onRT = opts.onRT || function () {};
   const onActivity = opts.onActivity || function () {};
   const onGamepadChange = typeof opts.onGamepadChange === "function" ? opts.onGamepadChange : null;
+  const onFocusChange = typeof opts.onFocusChange === "function" ? opts.onFocusChange : null;
 
   let timer = null;
   let lastDir = "";
@@ -489,12 +517,53 @@ export function createUiGamepadNavigator(options) {
 
   function onRemoteArrows(ev) {
     if (!isUiActive() || isCaptureMode()) return;
+
+    // Strict modal focus trap for keyboard Tab / Shift+Tab
+    if (ev.key === "Tab" || ev.keyCode === 9) {
+      const modal = activeModalRoot();
+      if (modal) {
+        const nodes = collectScopeFocusables(modal);
+        if (nodes.length > 0) {
+          ev.preventDefault();
+          const curIdx = nodes.indexOf(document.activeElement);
+          const nextIdx = ev.shiftKey
+            ? curIdx <= 0
+              ? nodes.length - 1
+              : curIdx - 1
+            : curIdx < 0 || curIdx >= nodes.length - 1
+              ? 0
+              : curIdx + 1;
+          focusElementWithRing(nodes[nextIdx]);
+        }
+        return;
+      }
+    }
+
     const active = document.activeElement;
     const tag = active ? (active.tagName || "").toUpperCase() : "";
     const isTextField =
       (tag === "INPUT" && active.type !== "range" && active.type !== "button") ||
       tag === "TEXTAREA";
-    if (isTextField) return;
+    if (isTextField) {
+      // Allow Up/Down inside modal text inputs (e.g. Display Name -> Close button)
+      // while preserving Left/Right for text caret movement.
+      if (ev.key === "ArrowUp" || ev.keyCode === 38) {
+        if (activeModalRoot()) {
+          ev.preventDefault();
+          if (!onDirection || !onDirection("up")) {
+            moveSpatialFocus("up");
+          }
+        }
+      } else if (ev.key === "ArrowDown" || ev.keyCode === 40) {
+        if (activeModalRoot()) {
+          ev.preventDefault();
+          if (!onDirection || !onDirection("down")) {
+            moveSpatialFocus("down");
+          }
+        }
+      }
+      return;
+    }
 
     let dir = "";
     if (ev.key === "ArrowUp" || ev.keyCode === 38) dir = "up";
@@ -519,8 +588,22 @@ export function createUiGamepadNavigator(options) {
   }
 
   function onFocusIn(ev) {
-    if (ev && ev.target && ev.target.classList) {
-      setGamepadFocusClass(ev.target);
+    const target = ev && ev.target;
+    if (!target) return;
+    // Enforce strict modal focus trap: background elements can NEVER receive focus while a modal is open.
+    const modal = activeModalRoot();
+    if (modal && !modal.contains(target)) {
+      const nodes = collectScopeFocusables(modal);
+      if (nodes.length > 0) {
+        focusElementWithRing(nodes[0]);
+      }
+      return;
+    }
+    if (target.classList) {
+      setGamepadFocusClass(target);
+    }
+    if (onFocusChange) {
+      onFocusChange(target);
     }
   }
 
