@@ -94,8 +94,12 @@ class VibepolloApiClient(
                 lower.contains("session already active") ||
                 lower.contains("already streaming") ||
                 lower.contains("another application is already running") ||
-                lower.contains("different application")
+                lower.contains("different application") ||
+                lower.contains("another webrtc capture is active") ||
+                lower.contains("webrtc capture is active")
         }
+
+        private const val ORPHANED_VIDEO_AGE_MS: Long = 30_000L
     }
 
     val baseUrl: String = "https://${host.trim()}:$port"
@@ -153,13 +157,14 @@ class VibepolloApiClient(
             val title = entry.name.ifBlank { "App $numericId" }
             val coverVer = entry.imageVersion.ifBlank { entry.coverVersion }
 
-            val isRunning = (currentUuid.isNotEmpty() && uuid.isNotEmpty() && uuid == currentUuid) ||
-                (currentUuid.isNotEmpty() && currentUuid == numericId) ||
-                (currentUuid.isEmpty() && status.appRunning && status.appName.isNotEmpty() && title == status.appName)
+            val isRunning = (currentUuid.isNotEmpty() && uuid.isNotEmpty() && uuid.equals(currentUuid, ignoreCase = true)) ||
+                (currentUuid.isNotEmpty() && currentUuid.equals(numericId, ignoreCase = true)) ||
+                (currentUuid.isEmpty() && status.appRunning && status.appName.isNotBlank() && title.equals(status.appName.trim(), ignoreCase = true))
             if (isRunning) {
                 runningAppId = numericId
             }
 
+            val libraryManaged = entry.steamManaged.isTruthyFlag() || entry.playniteManaged.isTruthyFlag()
             RemoteApp(
                 id = numericId,
                 uuid = uuid,
@@ -171,6 +176,12 @@ class VibepolloApiClient(
                 virtualDisplay = entry.virtualDisplay,
                 coverVersion = coverVer,
                 artworkAvailable = uuid.isNotEmpty() || entry.imagePath.isNotBlank(),
+                steamId = entry.steamId.trim(),
+                playniteId = entry.playniteId.trim(),
+                lutrisId = entry.lutrisId.trim(),
+                libraryManaged = libraryManaged,
+                cmd = entry.cmd.trim(),
+                detached = entry.detached.map { it.trim() }.filter { it.isNotEmpty() },
             )
         }
         return RemoteAppsSnapshot(
@@ -181,16 +192,50 @@ class VibepolloApiClient(
         )
     }
 
+    suspend fun listWebRtcSessions(): List<ActiveWebRtcSessionInfo> {
+        return try {
+            val body = requestJson("GET", "/api/webrtc/sessions")
+            json.decodeFromString<ListWebRtcSessionsResponse>(body).sessions
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    /**
+     * Deletes stale/orphaned WebRTC sessions (e.g. sessions with no SDP offer/answer or
+     * stalled video capture) when no host app is running. Returns count of deleted sessions.
+     */
+    suspend fun cleanupOrphanedWebRtcSessions(forceAll: Boolean = false): Int {
+        val sessions = listWebRtcSessions()
+        if (sessions.isEmpty()) return 0
+        val toDelete = if (forceAll) {
+            sessions
+        } else {
+            sessions.filter { s ->
+                !s.hasRemoteOffer || !s.hasLocalAnswer || s.lastVideoAgeMs > ORPHANED_VIDEO_AGE_MS
+            }
+        }
+        var deleted = 0
+        for (session in toDelete) {
+            if (session.id.isNotBlank()) {
+                deleteSessionQuietly(session.id)
+                deleted += 1
+            }
+        }
+        return deleted
+    }
+
     /**
      * Creates a Vibepollo WebRTC session with automatic VDD release retry (up to 8 attempts,
-     * escalating with `POST /api/apps/close` on attempt 2) and RTSP/active-session conflict
-     * classification.
+     * escalating with `POST /api/apps/close` on attempt 2), automatic orphaned WebRTC session
+     * cleanup when no app is running, and RTSP/active-session conflict classification.
      */
     suspend fun createSession(
         request: CreateWebRtcSessionRequest,
         onStatus: ((String) -> Unit)? = null,
     ): CreateWebRtcSessionResponse {
         val payload = json.encodeToString(request)
+        var cleanedOrphansOnce = false
         for (attempt in 1..VDD_RELEASE_MAX_ATTEMPTS) {
             try {
                 val body = requestJson("POST", "/api/webrtc/sessions", payload)
@@ -217,6 +262,18 @@ class VibepolloApiClient(
                     throw VibepolloDisplayLockException(msg, err.httpStatus)
                 }
                 if (isSessionConflictMessage(msg)) {
+                    val lower = msg.lowercase()
+                    if (!cleanedOrphansOnce && lower.contains("webrtc capture is active")) {
+                        cleanedOrphansOnce = true
+                        val status = getSessionStatus()
+                        if (!status.appRunning) {
+                            onStatus?.invoke("Clearing orphaned WebRTC session…")
+                            val removed = cleanupOrphanedWebRtcSessions(forceAll = false)
+                            if (removed > 0) {
+                                continue
+                            }
+                        }
+                    }
                     throw VibepolloSessionConflictException(serverError = msg)
                 }
                 throw err
@@ -285,6 +342,9 @@ class VibepolloApiClient(
             val status = getSessionStatus()
             if (status.activeSessions == 0 && !status.appRunning) {
                 return status
+            }
+            if (!status.appRunning && status.activeSessions > 0) {
+                cleanupOrphanedWebRtcSessions(forceAll = true)
             }
             delay(IDLE_POLL_INTERVAL_MS)
         }

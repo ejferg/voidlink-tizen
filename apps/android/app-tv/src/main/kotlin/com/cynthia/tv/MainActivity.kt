@@ -2,6 +2,7 @@ package com.cynthia.tv
 
 import android.os.Build
 import android.os.Bundle
+import android.util.Log
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.WindowManager
@@ -15,6 +16,7 @@ import com.cynthia.core.api.HostCapabilities
 import com.cynthia.core.api.RemoteApp
 import com.cynthia.core.api.VibepolloApiClient
 import com.cynthia.core.api.VibepolloAuthException
+import com.cynthia.core.api.VibepolloDisplayLockException
 import com.cynthia.core.api.VibepolloSessionConflictException
 import com.cynthia.core.input.AndroidInputDeviceRumbleSink
 import com.cynthia.core.input.CompositeRumbleSink
@@ -52,6 +54,7 @@ import com.cynthia.uitv.state.CynthiaTvUiState
 import com.cynthia.uitv.state.EditHostModalState
 import com.cynthia.uitv.state.HubAppUiItem
 import com.cynthia.uitv.state.HubHostUiItem
+import com.cynthia.uitv.state.HubToastNotice
 import com.cynthia.uitv.state.LaunchingStreamState
 import com.cynthia.uitv.state.QrPairingSessionUi
 import com.cynthia.uitv.state.SessionConflictState
@@ -65,6 +68,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.io.File
+import java.util.concurrent.atomic.AtomicLong
 
 class MainActivity : ComponentActivity() {
     private val surfaceProvider = HardwareVideoSurfaceProvider()
@@ -97,6 +101,36 @@ class MainActivity : ComponentActivity() {
     private var onboardingJob: Job? = null
     private var editHostTestJob: Job? = null
     private var streamLaunchJob: Job? = null
+    private var toastDismissJob: Job? = null
+    private val toastSeq = AtomicLong(0L)
+
+    private fun postHubToast(message: String, isError: Boolean = false, persistent: Boolean = false) {
+        val trimmed = message.trim()
+        if (trimmed.isEmpty()) return
+        val id = toastSeq.incrementAndGet()
+        val notice = HubToastNotice(
+            id = id,
+            message = trimmed,
+            isError = isError,
+            persistent = persistent,
+        )
+        uiState.update { it.copy(statusMessage = trimmed, toastNotice = notice) }
+        toastDismissJob?.cancel()
+        if (!persistent) {
+            toastDismissJob = lifecycleScope.launch {
+                delay(4_500L)
+                uiState.update { s ->
+                    if (s.toastNotice?.id == id) s.copy(toastNotice = null) else s
+                }
+            }
+        }
+    }
+
+    private fun clearHubToast() {
+        toastDismissJob?.cancel()
+        toastDismissJob = null
+        uiState.update { it.copy(toastNotice = null) }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -169,7 +203,7 @@ class MainActivity : ComponentActivity() {
             onRePairHost = { id -> rePairHost(id) },
             onWakeHost = { id -> wakeHost(id) },
             onSaveEditHost = { saveEditHost() },
-            onRefreshHosts = { refreshSelectedHost() },
+            onRefreshHosts = { refreshSelectedHost(userInitiated = true) },
             onAddHost = { openAddHostModal() },
             onCloseAddHost = { closeAddHostModal() },
             onSelectAddHostMode = { mode ->
@@ -439,21 +473,25 @@ class MainActivity : ComponentActivity() {
 
     private fun quitRunningHostAppFromHub() {
         val selectedHost = uiState.value.selectedHost ?: return
+        val runningTitle = uiState.value.apps.firstOrNull { it.app.running }?.app?.title
         val client = activeApiClient ?: run {
             rebuildClientForSelectedHost(selectedHost.profile.id)
             activeApiClient
         } ?: return
         lifecycleScope.launch {
-            uiState.update { it.copy(statusMessage = "Closing running app on ${selectedHost.profile.name}…") }
+            val label = runningTitle ?: "active app"
+            uiState.update { it.copy(isClosingHostApp = true) }
+            postHubToast("Closing $label on ${selectedHost.profile.name}…", persistent = true)
             val result = runCatching { client.closeHostAppAndWaitIdle() }
+            uiState.update { it.copy(isClosingHostApp = false) }
             if (result.isSuccess) {
-                uiState.update { it.copy(statusMessage = "Closed active host app.") }
+                postHubToast("Closed $label.")
             } else {
-                uiState.update {
-                    it.copy(statusMessage = result.exceptionOrNull()?.message ?: "Failed to close active host app.")
-                }
+                val msg = result.exceptionOrNull()?.message ?: "Failed to close $label."
+                Log.w("CynthiaSession", "Quit active host app failed: $msg", result.exceptionOrNull())
+                postHubToast(msg, isError = true)
             }
-            refreshSelectedHost()
+            refreshSelectedHost(userInitiated = false)
         }
     }
 
@@ -697,7 +735,7 @@ class MainActivity : ComponentActivity() {
         hydrateSavedHostsAndRefresh(preferredHostId = updatedProfile.id)
     }
 
-    private fun refreshSelectedHost() {
+    private fun refreshSelectedHost(userInitiated: Boolean = false) {
         val selectedId = uiState.value.selectedHostId ?: return
         val record = hostStore.getHost(selectedId) ?: return
         if (activeApiClient == null || activeApiClient?.host != record.profile.hostAddress) {
@@ -707,7 +745,10 @@ class MainActivity : ComponentActivity() {
 
         refreshJob?.cancel()
         refreshJob = lifecycleScope.launch {
-            uiState.update { it.copy(statusMessage = "Checking ${record.profile.name} (:47990)…") }
+            uiState.update { it.copy(isRefreshingHost = true, statusMessage = "Checking ${record.profile.name} (:47990)…") }
+            if (userInitiated) {
+                postHubToast("Refreshing ${record.profile.name}…", persistent = true)
+            }
             val status = hostWatchdog.checkHost(
                 host = record.profile.hostAddress,
                 apiToken = record.apiToken,
@@ -728,30 +769,33 @@ class MainActivity : ComponentActivity() {
                                 coverUrl = if (app.artworkAvailable) client.buildCoverUrl(app) else null,
                             )
                         }
+                        val summary = "${appItems.size} app${if (appItems.size == 1) "" else "s"} ready • ${status.route.badgeLabel}"
                         uiState.update {
                             it.copy(
+                                isRefreshingHost = false,
                                 apps = appItems,
-                                statusMessage = "${appItems.size} app${if (appItems.size == 1) "" else "s"} ready • ${status.route.badgeLabel}",
+                                statusMessage = summary,
                             )
+                        }
+                        if (userInitiated) {
+                            postHubToast("Refreshed ${record.profile.name} (${appItems.size} apps).")
                         }
                     } catch (authErr: VibepolloAuthException) {
-                        uiState.update {
-                            it.copy(
-                                apps = emptyList(),
-                                statusMessage = "Token rejected (${authErr.httpStatus}). Re-pair via Add Host.",
-                            )
-                        }
+                        val msg = "Token rejected (${authErr.httpStatus}). Re-pair via Add Host."
+                        uiState.update { it.copy(isRefreshingHost = false, apps = emptyList()) }
+                        postHubToast(msg, isError = true)
                     } catch (err: Exception) {
                         if (err is CancellationException) throw err
-                        uiState.update {
-                            it.copy(statusMessage = err.message ?: "Failed to load applications.")
-                        }
+                        val msg = err.message ?: "Failed to load applications."
+                        uiState.update { it.copy(isRefreshingHost = false) }
+                        postHubToast(msg, isError = true)
                     }
                 }
 
                 is HostWatchdogStatus.CertificateRotated -> {
                     uiState.update {
                         it.copy(
+                            isRefreshingHost = false,
                             pendingCertRotation = status.prompt,
                             statusMessage = "Host certificate changed — review SHA-256 fingerprint.",
                         )
@@ -761,37 +805,49 @@ class MainActivity : ComponentActivity() {
                 is HostWatchdogStatus.BridgeUpVibepolloDown -> {
                     uiState.update {
                         it.copy(
+                            isRefreshingHost = false,
                             apps = emptyList(),
                             statusMessage = "Cynthia Bridge online — waiting for Vibepollo (:47990)…",
                         )
+                    }
+                    if (userInitiated) {
+                        postHubToast("Bridge online — waiting for Vibepollo (:47990)…", isError = true)
                     }
                 }
 
                 is HostWatchdogStatus.HostAsleepOrUnreachable -> {
                     uiState.update {
                         it.copy(
+                            isRefreshingHost = false,
                             apps = emptyList(),
                             statusMessage = "Host unreachable on :47990 and :47991.",
                         )
+                    }
+                    if (userInitiated) {
+                        postHubToast("${record.profile.name} is unreachable.", isError = true)
                     }
                 }
 
                 is HostWatchdogStatus.AuthFailed -> {
                     uiState.update {
                         it.copy(
+                            isRefreshingHost = false,
                             apps = emptyList(),
                             statusMessage = status.detail,
                         )
                     }
+                    postHubToast(status.detail, isError = true)
                 }
 
                 is HostWatchdogStatus.UnpinnedHost -> {
                     uiState.update {
                         it.copy(
+                            isRefreshingHost = false,
                             apps = emptyList(),
                             statusMessage = "Host certificate not pinned yet — re-add host to pin.",
                         )
                     }
+                    postHubToast("Host certificate not pinned yet — re-pair host.", isError = true)
                 }
             }
         }
@@ -1231,6 +1287,7 @@ class MainActivity : ComponentActivity() {
             vpnState = uiState.value.vpnState,
         )
 
+        clearHubToast()
         uiState.update {
             it.copy(
                 screen = TvScreen.STREAMING,
@@ -1263,6 +1320,8 @@ class MainActivity : ComponentActivity() {
                     app = app,
                     resolvedProfile = resolvedProfile,
                     resume = !forceCloseFirst && app.running,
+                    forceLaunch = forceCloseFirst,
+                    hostCapabilities = activeHostCapabilities,
                     onStatusMessage = { msg ->
                         uiState.update { s ->
                             val curLaunching = s.launchingStream
@@ -1275,6 +1334,7 @@ class MainActivity : ComponentActivity() {
             } catch (ce: CancellationException) {
                 throw ce
             } catch (conflict: VibepolloSessionConflictException) {
+                Log.i("CynthiaSession", "Session conflict launching '${app.title}': ${conflict.serverError}")
                 sessionEngine.stopSession(deleteRemote = false)
                 uiState.update {
                     it.copy(
@@ -1284,16 +1344,33 @@ class MainActivity : ComponentActivity() {
                         sessionConflict = SessionConflictState(app = app, serverError = conflict.serverError),
                     )
                 }
-            } catch (err: Exception) {
+            } catch (displayLock: VibepolloDisplayLockException) {
+                Log.w("CynthiaSession", "Virtual display lock launching '${app.title}': ${displayLock.serverError}", displayLock)
                 sessionEngine.stopSession(deleteRemote = true)
                 uiState.update {
                     it.copy(
                         screen = TvScreen.HUB,
                         launchingStream = null,
                         activeOverlay = StreamOverlay.NONE,
-                        statusMessage = err.message ?: "Failed to launch ${app.title}.",
                     )
                 }
+                postHubToast(
+                    "Display busy: ${displayLock.serverError}. Retry or close active host app.",
+                    isError = true,
+                )
+                refreshSelectedHost(userInitiated = false)
+            } catch (err: Exception) {
+                Log.e("CynthiaSession", "Failed to launch '${app.title}': ${err.message}", err)
+                sessionEngine.stopSession(deleteRemote = true)
+                uiState.update {
+                    it.copy(
+                        screen = TvScreen.HUB,
+                        launchingStream = null,
+                        activeOverlay = StreamOverlay.NONE,
+                    )
+                }
+                postHubToast(err.message ?: "Failed to launch ${app.title}.", isError = true)
+                refreshSelectedHost(userInitiated = false)
             }
         }
     }
@@ -1371,28 +1448,37 @@ class MainActivity : ComponentActivity() {
                     }
 
                     SessionLifecycleState.FAILED -> {
-                        if (uiState.value.screen == TvScreen.STREAMING && uiState.value.launchingStream == null) {
+                        if (uiState.value.screen == TvScreen.STREAMING) {
+                            Log.w(
+                                "CynthiaSession",
+                                "WebRTC session transitioned to FAILED (launching=${uiState.value.launchingStream != null})"
+                            )
+                            streamLaunchJob?.cancel()
+                            streamLaunchJob = null
                             setActiveOverlay(StreamOverlay.NONE)
                             uiState.update {
                                 it.copy(
                                     screen = TvScreen.HUB,
-                                    statusMessage = "WebRTC connection lost.",
+                                    launchingStream = null,
                                 )
                             }
-                            refreshSelectedHost()
+                            postHubToast("WebRTC connection failed. Check host capture and retry.", isError = true)
+                            refreshSelectedHost(userInitiated = false)
                         }
                     }
 
                     SessionLifecycleState.DISCONNECTED -> {
                         if (uiState.value.screen == TvScreen.STREAMING && uiState.value.launchingStream == null) {
+                            Log.i("CynthiaSession", "WebRTC session ended (DISCONNECTED past grace window)")
                             setActiveOverlay(StreamOverlay.NONE)
                             uiState.update {
                                 it.copy(
                                     screen = TvScreen.HUB,
-                                    statusMessage = "Stream ended.",
+                                    launchingStream = null,
                                 )
                             }
-                            refreshSelectedHost()
+                            postHubToast("Stream ended.")
+                            refreshSelectedHost(userInitiated = false)
                         }
                     }
 

@@ -4,6 +4,10 @@ import com.cynthia.core.model.VideoCodec
 import com.cynthia.core.model.VideoPacingMode
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.contentOrNull
 
 @Serializable
 data class VibepolloScopeRule(
@@ -154,7 +158,22 @@ data class RawVibepolloAppEntry(
     @SerialName("image-path") val imagePath: String = "",
     @SerialName("image-version") val imageVersion: String = "",
     @SerialName("cover-version") val coverVersion: String = "",
+    @SerialName("steam-id") val steamId: String = "",
+    @SerialName("steam-managed") val steamManaged: JsonElement? = null,
+    @SerialName("playnite-id") val playniteId: String = "",
+    @SerialName("playnite-managed") val playniteManaged: JsonElement? = null,
+    @SerialName("lutris-id") val lutrisId: String = "",
+    val cmd: String = "",
+    val detached: List<String> = emptyList(),
+    @SerialName("auto-detach") val autoDetach: Boolean = false,
 )
+
+internal fun JsonElement?.isTruthyFlag(): Boolean {
+    val primitive = this as? JsonPrimitive ?: return false
+    primitive.booleanOrNull?.let { return it }
+    val text = primitive.contentOrNull?.trim()?.lowercase().orEmpty()
+    return text.isNotEmpty() && text != "false" && text != "0" && text != "none" && text != "off"
+}
 
 @Serializable
 data class RawVibepolloAppsPayload(
@@ -181,6 +200,12 @@ data class RemoteApp(
     val virtualDisplay: Boolean = false,
     val coverVersion: String = "",
     val artworkAvailable: Boolean = false,
+    val steamId: String = "",
+    val playniteId: String = "",
+    val lutrisId: String = "",
+    val libraryManaged: Boolean = false,
+    val cmd: String = "",
+    val detached: List<String> = emptyList(),
 )
 
 data class RemoteAppsSnapshot(
@@ -192,7 +217,7 @@ data class RemoteAppsSnapshot(
 
 @Serializable
 data class CreateWebRtcSessionRequest(
-    @SerialName("app_id") val appId: Int,
+    @SerialName("app_id") val appId: Long,
     val resume: Boolean = false,
     val width: Int = 3840,
     val height: Int = 2160,
@@ -214,6 +239,19 @@ data class CreateWebRtcSessionRequest(
 @Serializable
 data class WebRtcSessionDescriptor(
     val id: String,
+)
+
+@Serializable
+data class ActiveWebRtcSessionInfo(
+    val id: String = "",
+    @SerialName("has_remote_offer") val hasRemoteOffer: Boolean = false,
+    @SerialName("has_local_answer") val hasLocalAnswer: Boolean = false,
+    @SerialName("last_video_age_ms") val lastVideoAgeMs: Long = 0L,
+)
+
+@Serializable
+data class ListWebRtcSessionsResponse(
+    val sessions: List<ActiveWebRtcSessionInfo> = emptyList(),
 )
 
 @Serializable

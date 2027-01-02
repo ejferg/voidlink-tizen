@@ -18,9 +18,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
@@ -64,15 +67,18 @@ import com.cynthia.core.api.RemoteApp
 import com.cynthia.core.network.HostWatchdogStatus
 import com.cynthia.core.security.CertRotationPrompt
 import com.cynthia.uitv.media.CynthiaCoverImageLoader
+import com.cynthia.uitv.state.AppLibraryPartitioner
 import com.cynthia.uitv.state.CynthiaTvCallbacks
 import com.cynthia.uitv.state.CynthiaTvUiState
 import com.cynthia.uitv.state.HubAppUiItem
 import com.cynthia.uitv.state.HubHostUiItem
+import com.cynthia.uitv.state.HubToastNotice
 import com.cynthia.uitv.theme.CynthiaFonts
 import com.cynthia.uitv.theme.CynthiaIcon
 import com.cynthia.uitv.theme.CynthiaMonochromeIcon
 import com.cynthia.uitv.theme.CynthiaPalette
 import com.cynthia.uitv.theme.cynthiaAmbientCanvas
+import kotlinx.coroutines.delay
 
 private enum class ModalOpener {
     NONE,
@@ -98,14 +104,46 @@ fun CynthiaHubScreen(
     val addHostRequester = remember { FocusRequester() }
     val refreshRequester = remember { FocusRequester() }
     val settingsRequester = remember { FocusRequester() }
-    val firstAppTileFocusRequester = remember { FocusRequester() }
+    val firstContentFocusRequester = remember { FocusRequester() }
     var initialAppsAutoFocused by remember { mutableStateOf(false) }
 
-    // Auto-focus first Application tile once apps finish loading on initial Home mount when no modal is open.
-    LaunchedEffect(state.apps.isNotEmpty(), hasActiveModal) {
+    val partitionedLibrary = remember(state.apps) {
+        AppLibraryPartitioner.partition(state.apps)
+    }
+    val hasSyncedGames = partitionedLibrary.hasSyncedGames
+    val utilities = partitionedLibrary.utilities
+    val games = partitionedLibrary.games
+
+    // Stable per-slot FocusRequesters for seamless vertical traversal:
+    // Top Header <-> Quick-Launch Strip <-> Games Grid top row
+    val utilityRequesters = remember(utilities.size) {
+        List(utilities.size) { idx -> if (idx == 0) firstContentFocusRequester else FocusRequester() }
+    }
+    val topRowGameRequesters = remember(games.size, utilities.isEmpty()) {
+        val count = minOf(5, games.size)
+        List(count) { idx ->
+            if (idx == 0 && utilities.isEmpty()) firstContentFocusRequester else FocusRequester()
+        }
+    }
+
+    // Transient non-focusable feedback toast on Home (auto-hides non-persistent messages after 4.2s)
+    var visibleToast by remember { mutableStateOf<HubToastNotice?>(null) }
+    LaunchedEffect(state.toastNotice?.id) {
+        val notice = state.toastNotice
+        visibleToast = notice
+        if (notice != null && !notice.persistent) {
+            delay(4_200L)
+            if (visibleToast?.id == notice.id) {
+                visibleToast = null
+            }
+        }
+    }
+
+    // Auto-focus first content tile once apps finish loading on initial Home mount when no modal is open.
+    LaunchedEffect(state.apps.isNotEmpty(), hasActiveModal, hasSyncedGames) {
         if (state.apps.isNotEmpty() && !hasActiveModal && !initialAppsAutoFocused) {
             withFrameNanos { }
-            if (runCatching { firstAppTileFocusRequester.requestFocus() }.isSuccess) {
+            if (runCatching { firstContentFocusRequester.requestFocus() }.isSuccess) {
                 initialAppsAutoFocused = true
             }
         }
@@ -118,12 +156,21 @@ fun CynthiaHubScreen(
                 ModalOpener.HOST_PILL -> if (state.selectedHost != null) hostPillRequester else addHostRequester
                 ModalOpener.ADD_HOST_BTN -> addHostRequester
                 ModalOpener.REFRESH_BTN -> refreshRequester
-                ModalOpener.NONE -> if (state.apps.isNotEmpty()) firstAppTileFocusRequester else hostPillRequester
+                ModalOpener.NONE -> if (state.apps.isNotEmpty()) firstContentFocusRequester else hostPillRequester
             }
             runCatching { target.requestFocus() }
             lastOpener = ModalOpener.NONE
         }
         wasModalOpen = hasActiveModal
+    }
+
+    // Keep focusedApp's running state in sync when apps refresh (e.g. after Quit App or resume).
+    LaunchedEffect(state.apps) {
+        val cur = focusedApp ?: return@LaunchedEffect
+        val updated = state.apps.firstOrNull { it.app.id == cur.id }?.app
+        if (updated != null) {
+            focusedApp = updated
+        }
     }
 
     val contextualHints = remember(
@@ -150,22 +197,28 @@ fun CynthiaHubScreen(
             .fillMaxSize()
             .cynthiaAmbientCanvas()
             .onPreviewKeyEvent { ev ->
-                if (hasActiveModal || ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                when (ev.key) {
-                    Key.ButtonY -> {
+                if (hasActiveModal || ev.type != KeyEventType.KeyDown || ev.nativeKeyEvent.repeatCount > 0) {
+                    return@onPreviewKeyEvent false
+                }
+                val nativeCode = ev.nativeKeyEvent.keyCode
+                when {
+                    ev.key == Key.ButtonY || nativeCode == android.view.KeyEvent.KEYCODE_BUTTON_Y -> {
                         val hostId = state.selectedHost?.profile?.id ?: return@onPreviewKeyEvent false
                         lastOpener = ModalOpener.HOST_PILL
                         callbacks.onOpenHostMenu(hostId)
                         true
                     }
 
-                    Key.ButtonX -> {
-                        if (homeFocusZone == HomeFocusZone.APP_TILE && state.hasRunningApp) {
-                            callbacks.onQuitRunningHostAppFromHub()
+                    ev.key == Key.ButtonX || nativeCode == android.view.KeyEvent.KEYCODE_BUTTON_X -> {
+                        if (homeFocusZone == HomeFocusZone.APP_TILE) {
+                            if (state.hasRunningApp) {
+                                callbacks.onQuitRunningHostAppFromHub()
+                            }
+                            true
                         } else {
                             callbacks.onRefreshHosts()
+                            true
                         }
-                        true
                     }
 
                     else -> false
@@ -175,7 +228,7 @@ fun CynthiaHubScreen(
         // Background Home content — excluded from 2D D-pad focus search strictly while a modal is open.
         val headerDownModifier = Modifier
             .focusProperties {
-                down = if (state.apps.isNotEmpty()) firstAppTileFocusRequester else FocusRequester.Default
+                down = if (state.apps.isNotEmpty()) firstContentFocusRequester else FocusRequester.Default
             }
             .onPreviewKeyEvent { ev ->
                 if (!hasActiveModal &&
@@ -183,7 +236,7 @@ fun CynthiaHubScreen(
                     ev.key == Key.DirectionDown &&
                     state.apps.isNotEmpty()
                 ) {
-                    runCatching { firstAppTileFocusRequester.requestFocus() }
+                    runCatching { firstContentFocusRequester.requestFocus() }
                     true
                 } else {
                     false
@@ -312,7 +365,7 @@ fun CynthiaHubScreen(
                 }
             }
 
-            Spacer(modifier = Modifier.height(32.dp))
+            Spacer(modifier = Modifier.height(28.dp))
 
             // Remote Host Watchdog Banner (shown only when Bridge is up / host unreachable)
             val watchdog = state.selectedHost?.watchdogStatus
@@ -325,29 +378,11 @@ fun CynthiaHubScreen(
                 Spacer(modifier = Modifier.height(14.dp))
             }
 
-            // Applications Section Heading (strictly "Applications" with no hostname prefix or status summary)
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp),
-                horizontalArrangement = Arrangement.Start,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = "Applications",
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold,
-                    color = CynthiaPalette.TextPrimary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-
             if (state.apps.isEmpty()) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(top = 14.dp, bottom = 54.dp, start = 16.dp, end = 16.dp)
+                        .padding(top = 8.dp, bottom = 74.dp, start = 16.dp, end = 16.dp)
                         .clip(RoundedCornerShape(20.dp))
                         .background(CynthiaPalette.Surface)
                         .border(1.dp, CynthiaPalette.BorderSubtle, RoundedCornerShape(20.dp)),
@@ -393,17 +428,17 @@ fun CynthiaHubScreen(
                         }
                     }
                 }
-            } else {
-                // 5-Column Gaming Hub Poster Grid with generous top/edge contentPadding so 1.03x focus scale never clips
+            } else if (!hasSyncedGames) {
+                // Utilities & Launchers ONLY: single clean 5-column poster shelf with NO "Applications" heading
                 val topRowUpTarget = if (state.selectedHost != null) hostPillRequester else refreshRequester
                 LazyVerticalGrid(
                     columns = GridCells.Fixed(5),
                     horizontalArrangement = Arrangement.spacedBy(16.dp),
                     verticalArrangement = Arrangement.spacedBy(16.dp),
-                    contentPadding = PaddingValues(top = 14.dp, bottom = 64.dp, start = 16.dp, end = 16.dp),
+                    contentPadding = PaddingValues(top = 14.dp, bottom = 88.dp, start = 16.dp, end = 16.dp),
                     modifier = Modifier.fillMaxSize(),
                 ) {
-                    itemsIndexed(state.apps, key = { _, item -> item.app.id }) { index, appItem ->
+                    itemsIndexed(utilities, key = { _, item -> item.app.id }) { index, appItem ->
                         val upTargetForCol = when {
                             index >= 5 -> null
                             index == 4 -> settingsRequester
@@ -417,7 +452,7 @@ fun CynthiaHubScreen(
                             modifier = Modifier
                                 .then(
                                     if (index == 0) {
-                                        Modifier.focusRequester(firstAppTileFocusRequester)
+                                        Modifier.focusRequester(firstContentFocusRequester)
                                     } else {
                                         Modifier
                                     }
@@ -446,6 +481,160 @@ fun CynthiaHubScreen(
                                 focusedApp = appItem.app
                             },
                             onClick = { callbacks.onLaunchApp(appItem.app) },
+                        )
+                    }
+                }
+            } else {
+                // Adaptive Two-Tier Home Layout (Synced Games Present):
+                // 1) Top Quick-Launch Strip (no section label, compact 68.dp landscape cards)
+                // 2) "Games" 5-column 2:3 poster grid below with bottom = 88.dp clearance
+                val topRowUpTarget = if (state.selectedHost != null) hostPillRequester else refreshRequester
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(5),
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                    contentPadding = PaddingValues(top = 8.dp, bottom = 88.dp, start = 16.dp, end = 16.dp),
+                    modifier = Modifier.fillMaxSize(),
+                ) {
+                    if (utilities.isNotEmpty()) {
+                        item(key = "quick-launch-strip", span = { GridItemSpan(maxLineSpan) }) {
+                            LazyRow(
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                itemsIndexed(utilities, key = { _, item -> "util-${item.app.id}" }) { utilIdx, utilItem ->
+                                    val upTarget = when (utilIdx) {
+                                        0, 1 -> topRowUpTarget
+                                        2 -> refreshRequester
+                                        3 -> addHostRequester
+                                        else -> settingsRequester
+                                    }
+                                    val downGameTarget = topRowGameRequesters.getOrNull(
+                                        utilIdx.coerceAtMost(topRowGameRequesters.lastIndex)
+                                    )
+                                    val slotRequester = utilityRequesters.getOrNull(utilIdx)
+                                    QuickLaunchUtilityCard(
+                                        item = utilItem,
+                                        modifier = Modifier
+                                            .then(
+                                                if (slotRequester != null) {
+                                                    Modifier.focusRequester(slotRequester)
+                                                } else {
+                                                    Modifier
+                                                }
+                                            )
+                                            .focusProperties {
+                                                up = upTarget
+                                                if (downGameTarget != null) {
+                                                    down = downGameTarget
+                                                }
+                                            }
+                                            .onPreviewKeyEvent { ev ->
+                                                if (hasActiveModal || ev.type != KeyEventType.KeyDown) {
+                                                    return@onPreviewKeyEvent false
+                                                }
+                                                when (ev.key) {
+                                                    Key.DirectionUp -> {
+                                                        runCatching { upTarget.requestFocus() }
+                                                        true
+                                                    }
+
+                                                    Key.DirectionDown -> {
+                                                        if (downGameTarget != null) {
+                                                            runCatching { downGameTarget.requestFocus() }
+                                                            true
+                                                        } else {
+                                                            false
+                                                        }
+                                                    }
+
+                                                    else -> false
+                                                }
+                                            },
+                                        onFocused = {
+                                            homeFocusZone = HomeFocusZone.APP_TILE
+                                            focusedApp = utilItem.app
+                                        },
+                                        onClick = { callbacks.onLaunchApp(utilItem.app) },
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    item(key = "games-heading", span = { GridItemSpan(maxLineSpan) }) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = if (utilities.isNotEmpty()) 10.dp else 4.dp, bottom = 2.dp),
+                            horizontalArrangement = Arrangement.Start,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = "Games",
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = CynthiaPalette.TextPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+
+                    itemsIndexed(games, key = { _, item -> item.app.id }) { gameIdx, gameItem ->
+                        val isTopGameRow = gameIdx < 5
+                        val topRowRequester = if (isTopGameRow) topRowGameRequesters.getOrNull(gameIdx) else null
+                        val upTarget = if (isTopGameRow) {
+                            if (utilityRequesters.isNotEmpty()) {
+                                utilityRequesters[gameIdx.coerceAtMost(utilityRequesters.lastIndex)]
+                            } else {
+                                when (gameIdx) {
+                                    4 -> settingsRequester
+                                    3 -> addHostRequester
+                                    2 -> refreshRequester
+                                    else -> topRowUpTarget
+                                }
+                            }
+                        } else {
+                            null
+                        }
+
+                        AppPosterCard(
+                            item = gameItem,
+                            coverLoader = coverLoader,
+                            modifier = Modifier
+                                .then(
+                                    if (topRowRequester != null) {
+                                        Modifier.focusRequester(topRowRequester)
+                                    } else {
+                                        Modifier
+                                    }
+                                )
+                                .then(
+                                    if (upTarget != null) {
+                                        Modifier
+                                            .focusProperties { up = upTarget }
+                                            .onPreviewKeyEvent { ev ->
+                                                if (!hasActiveModal &&
+                                                    ev.type == KeyEventType.KeyDown &&
+                                                    ev.key == Key.DirectionUp
+                                                ) {
+                                                    runCatching { upTarget.requestFocus() }
+                                                    true
+                                                } else {
+                                                    false
+                                                }
+                                            }
+                                    } else {
+                                        Modifier
+                                    }
+                                ),
+                            onFocused = {
+                                homeFocusZone = HomeFocusZone.APP_TILE
+                                focusedApp = gameItem.app
+                            },
+                            onClick = { callbacks.onLaunchApp(gameItem.app) },
                         )
                     }
                 }
@@ -499,12 +688,189 @@ fun CynthiaHubScreen(
             )
         }
 
+        // Non-focusable transient status toast (bottom-left so it never collides with contextual pill bar)
+        visibleToast?.let { toast ->
+            HubFeedbackToastPill(
+                notice = toast,
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(start = 48.dp, bottom = 20.dp),
+            )
+        }
+
         // Persistent Bottom-Right Contextual Action Pill Bar (rendered ABOVE modal scrims for crisp readability)
         ContextualActionPillBar(
             hints = contextualHints,
             modifier = Modifier
                 .align(Alignment.BottomEnd)
                 .padding(end = 36.dp, bottom = 20.dp),
+        )
+    }
+}
+
+/**
+ * Compact horizontal Quick-Launch card (`68.dp` height) for system utilities & launchers
+ * (`Desktop`, `Playnite`, `Steam Big Picture`, `Remote Monitor`, `Remote Input`) rendered
+ * above the `Games` poster grid when synced games are present.
+ */
+@OptIn(ExperimentalTvMaterial3Api::class)
+@Composable
+private fun QuickLaunchUtilityCard(
+    item: HubAppUiItem,
+    modifier: Modifier = Modifier,
+    onFocused: () -> Unit,
+    onClick: () -> Unit,
+) {
+    val capTag = item.footerCapabilityTag?.takeUnless { it == "RESUME" }
+    val titleLower = item.app.title.trim().lowercase()
+    val icon = when {
+        item.app.remoteSession.equals("input", ignoreCase = true) -> CynthiaIcon.MOUSE
+        item.app.remoteSession.equals("monitor", ignoreCase = true) -> CynthiaIcon.MONITOR
+        titleLower.contains("desktop") -> CynthiaIcon.MONITOR
+        titleLower.contains("playnite") -> CynthiaIcon.LAYERS
+        else -> CynthiaIcon.GAMEPAD
+    }
+
+    Card(
+        onClick = onClick,
+        modifier = modifier
+            .height(66.dp)
+            .widthIn(min = 148.dp, max = 212.dp)
+            .onFocusChanged { if (it.isFocused) onFocused() },
+        shape = CardDefaults.shape(RoundedCornerShape(16.dp)),
+        colors = CardDefaults.colors(
+            containerColor = CynthiaPalette.Surface,
+            focusedContainerColor = CynthiaPalette.SurfaceHover,
+        ),
+        border = CardDefaults.border(
+            border = Border(
+                BorderStroke(
+                    1.dp,
+                    if (item.app.running) CynthiaPalette.Green.copy(alpha = 0.45f) else CynthiaPalette.BorderSubtle
+                )
+            ),
+            focusedBorder = Border(BorderStroke(2.dp, CynthiaPalette.FocusRing)),
+        ),
+        glow = CardDefaults.glow(focusedGlow = CynthiaPalette.FocusGlow),
+        scale = CardDefaults.scale(focusedScale = 1.03f),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(38.dp)
+                    .clip(RoundedCornerShape(11.dp))
+                    .background(
+                        if (item.app.running) {
+                            CynthiaPalette.OnlineBg
+                        } else {
+                            CynthiaPalette.SurfaceHover
+                        }
+                    )
+                    .border(
+                        1.dp,
+                        if (item.app.running) CynthiaPalette.Green.copy(alpha = 0.40f) else CynthiaPalette.BorderSubtle,
+                        RoundedCornerShape(11.dp),
+                    ),
+                contentAlignment = Alignment.Center,
+            ) {
+                CynthiaMonochromeIcon(
+                    icon = icon,
+                    size = 19.dp,
+                    tint = if (item.app.running) CynthiaPalette.OnlineText else CynthiaPalette.Periwinkle,
+                )
+            }
+
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(3.dp),
+            ) {
+                Text(
+                    text = item.app.title,
+                    fontFamily = CynthiaFonts.Heading,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = CynthiaPalette.TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (item.app.running) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(6.dp)
+                                .clip(CircleShape)
+                                .background(CynthiaPalette.Green),
+                        )
+                        Text(
+                            text = "Running",
+                            fontFamily = CynthiaFonts.Accent,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 0.4.sp,
+                            color = CynthiaPalette.OnlineText,
+                            maxLines = 1,
+                        )
+                    }
+                } else if (!capTag.isNullOrBlank()) {
+                    Text(
+                        text = capTag,
+                        fontFamily = CynthiaFonts.Accent,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 0.7.sp,
+                        color = CynthiaPalette.Periwinkle,
+                        maxLines = 1,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HubFeedbackToastPill(
+    notice: HubToastNotice,
+    modifier: Modifier = Modifier,
+) {
+    val bg = if (notice.isError) CynthiaPalette.DangerBg else CynthiaPalette.SurfaceOverlay
+    val borderColor = if (notice.isError) CynthiaPalette.DangerBorder else CynthiaPalette.BorderStrong
+    val textColor = if (notice.isError) CynthiaPalette.Danger else CynthiaPalette.TextPrimary
+    val dotColor = if (notice.isError) CynthiaPalette.Danger else CynthiaPalette.Periwinkle
+
+    Row(
+        modifier = modifier
+            .focusProperties { canFocus = false }
+            .widthIn(max = 520.dp)
+            .clip(RoundedCornerShape(999.dp))
+            .background(bg)
+            .border(1.dp, borderColor, RoundedCornerShape(999.dp))
+            .padding(horizontal = 16.dp, vertical = 9.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(9.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .size(7.dp)
+                .clip(CircleShape)
+                .background(dotColor),
+        )
+        Text(
+            text = notice.message,
+            fontFamily = CynthiaFonts.Body,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Medium,
+            color = textColor,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
         )
     }
 }

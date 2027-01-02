@@ -7,6 +7,7 @@ import com.cynthia.core.network.HostConnectionRoute
 import com.cynthia.uitv.hub.ContextualHintResolver
 import com.cynthia.uitv.hub.HomeFocusZone
 import com.cynthia.uitv.state.AddHostModalState
+import com.cynthia.uitv.state.AppLibraryPartitioner
 import com.cynthia.uitv.state.BitrateStepCatalog
 import com.cynthia.uitv.state.CynthiaTvUiState
 import com.cynthia.uitv.state.HubAppUiItem
@@ -123,7 +124,7 @@ class UiTvStateAndRadialGeometryTest {
         val idleApp = RemoteApp(id = "1", uuid = "u1", index = 0, title = "Desktop", running = false)
         val runningApp = RemoteApp(id = "2", uuid = "u2", index = 1, title = "Steam Big Picture", running = true)
 
-        // Home: App tile focused (no app running) -> Launch, Refresh, Host Menu (no Back)
+        // Home: App tile focused (no app running) -> strictly Launch, Host Menu (omit Quit App and Refresh)
         val homeIdle = CynthiaTvUiState(
             screen = TvScreen.HUB,
             hosts = listOf(host),
@@ -131,12 +132,16 @@ class UiTvStateAndRadialGeometryTest {
             apps = listOf(HubAppUiItem(idleApp)),
         )
         val idleTileHints = ContextualHintResolver.resolve(homeIdle, HomeFocusZone.APP_TILE, idleApp)
-        assertEquals(listOf("A" to "Launch", "X" to "Refresh", "Y" to "Host Menu"), idleTileHints.map { it.keyLabel to it.actionLabel })
+        assertEquals(listOf("A" to "Launch", "Y" to "Host Menu"), idleTileHints.map { it.keyLabel to it.actionLabel })
 
         // Home: Running App tile focused -> Resume, Quit App, Host Menu
         val homeRunning = homeIdle.copy(apps = listOf(HubAppUiItem(idleApp), HubAppUiItem(runningApp)))
         val runningTileHints = ContextualHintResolver.resolve(homeRunning, HomeFocusZone.APP_TILE, runningApp)
         assertEquals(listOf("A" to "Resume", "X" to "Quit App", "Y" to "Host Menu"), runningTileHints.map { it.keyLabel to it.actionLabel })
+
+        // Home: Idle App tile focused while ANOTHER app is running -> Launch, Quit App, Host Menu
+        val otherWhileRunningHints = ContextualHintResolver.resolve(homeRunning, HomeFocusZone.APP_TILE, idleApp)
+        assertEquals(listOf("A" to "Launch", "X" to "Quit App", "Y" to "Host Menu"), otherWhileRunningHints.map { it.keyLabel to it.actionLabel })
 
         // Home: Single-host Host Pill focused -> (A) Host Menu, (X) Refresh
         val singleHostPillHints = ContextualHintResolver.resolve(homeIdle, HomeFocusZone.HOST_PILL, null)
@@ -188,5 +193,70 @@ class UiTvStateAndRadialGeometryTest {
             CynthiaTvUiState(screen = TvScreen.STREAMING, launchingStream = null, activeOverlay = StreamOverlay.NONE)
         )
         assertTrue(gameplayHints.isEmpty())
+    }
+
+    @Test
+    fun appLibraryPartitionerSeparatesUtilitiesFromSyncedGamesCleanly() {
+        val desktop = HubAppUiItem(RemoteApp(id = "1", uuid = "u-desk", index = 0, title = "Desktop"))
+        val playnite = HubAppUiItem(
+            RemoteApp(
+                id = "2",
+                uuid = "u-pn",
+                index = 1,
+                title = "Playnite",
+                virtualDisplay = true,
+                detached = listOf("\"C:\\Playnite\\Playnite.FullscreenApp.exe\""),
+            )
+        )
+        val steamBp = HubAppUiItem(
+            RemoteApp(
+                id = "3",
+                uuid = "u-sbp",
+                index = 2,
+                title = "Steam Big Picture",
+                virtualDisplay = true,
+                detached = listOf("steam://open/bigpicture"),
+            )
+        )
+        val remoteInput = HubAppUiItem(RemoteApp(id = "4", uuid = "u-ri", index = 3, title = "Remote Input", remoteSession = "input"))
+        val remoteMonitor = HubAppUiItem(RemoteApp(id = "5", uuid = "u-rm", index = 4, title = "Remote Monitor", remoteSession = "monitor"))
+
+        // Utilities-only host -> hasSyncedGames == false, deterministic quick-launch priority order
+        val utilOnly = AppLibraryPartitioner.partition(listOf(steamBp, remoteInput, desktop, remoteMonitor, playnite))
+        assertFalse(utilOnly.hasSyncedGames)
+        assertEquals(
+            listOf("Desktop", "Playnite", "Steam Big Picture", "Remote Monitor", "Remote Input"),
+            utilOnly.utilities.map { it.app.title },
+        )
+        assertTrue(utilOnly.games.isEmpty())
+
+        // Mixed host with Steam/Playnite synced games -> two-tier partition
+        val terraria = HubAppUiItem(
+            RemoteApp(
+                id = "6",
+                uuid = "u-ter",
+                index = 5,
+                title = "Terraria",
+                steamId = "105600",
+                libraryManaged = true,
+                cmd = "cmd /c start \"\" steam://rungameid/105600",
+            )
+        )
+        val mk1 = HubAppUiItem(
+            RemoteApp(
+                id = "7",
+                uuid = "u-mk1",
+                index = 6,
+                title = "Mortal Kombat 1",
+                playniteId = "pn-mk1",
+            )
+        )
+        val mixed = AppLibraryPartitioner.partition(listOf(terraria, desktop, mk1, playnite, remoteInput, remoteMonitor, steamBp))
+        assertTrue(mixed.hasSyncedGames)
+        assertEquals(
+            listOf("Desktop", "Playnite", "Steam Big Picture", "Remote Monitor", "Remote Input"),
+            mixed.utilities.map { it.app.title },
+        )
+        assertEquals(listOf("Terraria", "Mortal Kombat 1"), mixed.games.map { it.app.title })
     }
 }
