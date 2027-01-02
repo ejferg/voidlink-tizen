@@ -14,7 +14,8 @@ import { BRIDGE_PING_PATH } from "@cynthia/core";
  * When served directly from `@cynthia/bridge` at `/play/`, automatically seed
  * the same-origin Bridge host if the user has no saved hosts yet (non-destructive).
  */
-async function maybeSeedSameOriginBridge(hostStore) {
+async function maybeSeedSameOriginBridge(app) {
+  const hostStore = app && app.hostStore;
   if (!hostStore || typeof hostStore.list !== "function") return;
   if (hostStore.list().length > 0) return;
   if (typeof window === "undefined" || !window.location) return;
@@ -44,13 +45,16 @@ async function maybeSeedSameOriginBridge(hostStore) {
       baseUrl: origin,
       apiToken: "",
     });
+    if (typeof app.reloadHosts === "function") {
+      app.reloadHosts();
+    }
   } catch (_err) {}
 }
 
 function boot() {
   const app = mountCynthiaApp(webAdapter);
   if (app && app.hostStore) {
-    maybeSeedSameOriginBridge(app.hostStore).catch(function () {});
+    maybeSeedSameOriginBridge(app).catch(function () {});
   }
 }
 
