@@ -95,7 +95,9 @@ object ContextualHintResolver {
         return when (homeFocusZone) {
             HomeFocusZone.APP_TILE -> buildList {
                 add(ContextualActionHint("A", if (focusedApp?.running == true) "Resume" else "Launch"))
-                add(ContextualActionHint("X", if (state.hasRunningApp) "Quit App" else "Refresh"))
+                if (state.hasRunningApp) {
+                    add(ContextualActionHint("X", "Quit App"))
+                }
                 if (hasHost) {
                     add(ContextualActionHint("Y", "Host Menu"))
                 }

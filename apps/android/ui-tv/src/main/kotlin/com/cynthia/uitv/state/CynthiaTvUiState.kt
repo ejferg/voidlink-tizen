@@ -82,6 +82,123 @@ data class LaunchingStreamState(
     val statusText: String,
 )
 
+data class HubToastNotice(
+    val id: Long,
+    val message: String,
+    val isError: Boolean = false,
+    val persistent: Boolean = false,
+)
+
+data class PartitionedAppLibrary(
+    val utilities: List<HubAppUiItem>,
+    val games: List<HubAppUiItem>,
+) {
+    val hasSyncedGames: Boolean
+        get() = games.isNotEmpty()
+}
+
+/**
+ * Pure classifier that separates system utilities & big-picture launchers (`Desktop`, `Playnite`,
+ * `Steam Big Picture`, `Remote Monitor`, `Remote Input`, etc.) from synced game library entries
+ * (Steam / Playnite / Lutris games) for the adaptive Home layout.
+ */
+object AppLibraryPartitioner {
+    private val KNOWN_UTILITY_TITLES = setOf(
+        "desktop",
+        "windows desktop",
+        "playnite",
+        "playnite fullscreen",
+        "steam big picture",
+        "steam",
+        "remote monitor",
+        "remote input",
+        "big picture",
+        "vibepollo",
+        "apollo",
+        "sunshine",
+        "moonlight",
+        "virtual display",
+    )
+
+    private val UTILITY_PRIORITY = listOf(
+        "desktop",
+        "playnite",
+        "steam big picture",
+        "remote monitor",
+        "remote input",
+    )
+
+    fun isExplicitSyncedGame(app: RemoteApp): Boolean {
+        if (app.steamId.isNotBlank() || app.playniteId.isNotBlank() || app.lutrisId.isNotBlank()) {
+            return true
+        }
+        if (app.libraryManaged) return true
+        val cmdLower = app.cmd.trim().lowercase()
+        return cmdLower.contains("steam://rungameid/") ||
+            cmdLower.contains("playnite://") ||
+            cmdLower.contains("lutris:rungame") ||
+            cmdLower.contains("com.epicgames.launcher://")
+    }
+
+    fun isUtilityOrLauncher(app: RemoteApp): Boolean {
+        if (app.remoteSession.isNotBlank()) return true
+        if (isExplicitSyncedGame(app)) return false
+
+        val titleLower = app.title.trim().lowercase()
+        if (titleLower in KNOWN_UTILITY_TITLES) return true
+        if (titleLower.contains("remote input") ||
+            titleLower.contains("remote monitor") ||
+            titleLower.contains("big picture")
+        ) {
+            return true
+        }
+        return app.detached.any { cmd ->
+            val lower = cmd.lowercase()
+            lower.contains("steam://open/bigpicture") || lower.contains("playnite")
+        }
+    }
+
+    private fun utilityOrderRank(app: RemoteApp): Int {
+        val rs = app.remoteSession.trim().lowercase()
+        if (rs == "monitor") return 3
+        if (rs == "input") return 4
+        val titleLower = app.title.trim().lowercase()
+        val exactIdx = UTILITY_PRIORITY.indexOf(titleLower)
+        if (exactIdx >= 0) return exactIdx
+        return when {
+            titleLower.contains("desktop") -> 0
+            titleLower.contains("playnite") -> 1
+            titleLower.contains("big picture") || titleLower == "steam" -> 2
+            titleLower.contains("remote monitor") -> 3
+            titleLower.contains("remote input") -> 4
+            else -> 10
+        }
+    }
+
+    fun partition(apps: List<HubAppUiItem>): PartitionedAppLibrary {
+        val utilities = mutableListOf<HubAppUiItem>()
+        val games = mutableListOf<HubAppUiItem>()
+        for (item in apps) {
+            if (isUtilityOrLauncher(item.app)) {
+                utilities.add(item)
+            } else {
+                games.add(item)
+            }
+        }
+        val orderedUtilities = utilities
+            .withIndex()
+            .sortedWith(
+                compareBy<IndexedValue<HubAppUiItem>> { utilityOrderRank(it.value.app) }
+                    .thenBy { it.index }
+            )
+            .map { it.value }
+        return PartitionedAppLibrary(
+            utilities = orderedUtilities,
+            games = games,
+        )
+    }
+}
+
 enum class SettingsCategory(val label: String, val icon: CynthiaIcon) {
     VIDEO("Video", CynthiaIcon.MONITOR),
     CONTROLLER("Controller", CynthiaIcon.GAMEPAD),
@@ -238,6 +355,9 @@ data class CynthiaTvUiState(
     val sessionConflict: SessionConflictState? = null,
     val launchingStream: LaunchingStreamState? = null,
     val statusMessage: String = "",
+    val toastNotice: HubToastNotice? = null,
+    val isRefreshingHost: Boolean = false,
+    val isClosingHostApp: Boolean = false,
 ) {
     val isStreaming: Boolean
         get() = screen == TvScreen.STREAMING

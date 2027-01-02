@@ -1,9 +1,11 @@
 package com.cynthia.core.api
 
+import com.cynthia.core.model.StreamConfig
 import com.cynthia.core.model.VideoCodec
 import com.cynthia.core.security.CertFingerprint
 import com.cynthia.core.security.InMemoryCertPinStore
 import com.cynthia.core.security.TofuCertificateManager
+import com.cynthia.core.webrtc.SessionLaunchPlanner
 import kotlinx.coroutines.test.runTest
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
@@ -232,6 +234,169 @@ class VibepolloApiClientTest {
             server.enqueue(MockResponse().setResponseCode(503).setBody("""{"error":"restarting"}"""))
             server.enqueue(MockResponse().setResponseCode(200).setBody("""{"activeSessions":0}"""))
             assertTrue(api.restartHostService())
+        } finally {
+            server.shutdown()
+        }
+    }
+
+    @Test
+    fun createSessionAutoCleansOrphanedWebRtcCaptureAndRetriesOnce() = runTest {
+        val (server, tofu) = startPinnedVibepolloServer()
+        try {
+            val api = VibepolloApiClient(
+                host = "127.0.0.1",
+                port = server.port,
+                apiTokenProvider = { "tok-orphan" },
+                tofuManager = tofu,
+                vddRetryDelayMs = 0L,
+            )
+
+            // 1. CSRF token
+            server.enqueue(MockResponse().setResponseCode(200).setBody("""{"csrf_token":"csrf-1"}"""))
+            // 2. First POST /api/webrtc/sessions rejects due to orphaned capture with different settings
+            server.enqueue(
+                MockResponse().setResponseCode(409).setBody(
+                    """{"error":"Another WebRTC capture is active with different video or audio settings. Disconnect it before switching codec, resolution, frame rate, bitrate, HDR, or audio mode."}"""
+                )
+            )
+            // 3. GET /api/session/status -> appRunning=false (stale/orphaned session!)
+            server.enqueue(
+                MockResponse().setResponseCode(200).setBody(
+                    """{"activeSessions":1,"appRunning":false,"appName":"","paused":false}"""
+                )
+            )
+            // 4. GET /api/webrtc/sessions -> orphaned session with has_remote_offer=false
+            server.enqueue(
+                MockResponse().setResponseCode(200).setBody(
+                    """{"sessions":[{"id":"ORPHAN-1","has_remote_offer":false,"has_local_answer":false,"last_video_age_ms":500000}]}"""
+                )
+            )
+            // 5. DELETE /api/webrtc/sessions/ORPHAN-1 -> ok
+            server.enqueue(MockResponse().setResponseCode(200).setBody("""{"status":true}"""))
+            // 6. Retry POST /api/webrtc/sessions -> succeeds!
+            server.enqueue(
+                MockResponse().setResponseCode(200).setBody(
+                    """{"session":{"id":"sess-clean"},"ice_servers":[]}"""
+                )
+            )
+
+            val created = api.createSession(CreateWebRtcSessionRequest(appId = 758947874L))
+            assertEquals("sess-clean", created.session?.id)
+        } finally {
+            server.shutdown()
+        }
+    }
+
+    @Test
+    fun appsParsingCapturesSteamMetadataCaseInsensitiveRunningAndPrecheckPlanner() = runTest {
+        val (server, tofu) = startPinnedVibepolloServer()
+        try {
+            val api = VibepolloApiClient(
+                host = "127.0.0.1",
+                port = server.port,
+                apiTokenProvider = { "tok-meta" },
+                tofuManager = tofu,
+            )
+
+            server.enqueue(
+                MockResponse().setResponseCode(200).setBody(
+                    """
+                    {
+                      "current_app": "706c695b-9ff8-a20b-3c18-78a86a89cdaa",
+                      "apps": [
+                        {
+                          "id": "758947874",
+                          "uuid": "706C695B-9FF8-A20B-3C18-78A86A89CDAA",
+                          "name": "Playnite",
+                          "detached": ["\"C:\\\\Playnite\\\\Playnite.FullscreenApp.exe\""],
+                          "virtual-display": true
+                        },
+                        {
+                          "id": "3200000000",
+                          "uuid": "53544541-4d00-5000-8000-000000019c80",
+                          "name": "Terraria",
+                          "cmd": "cmd /c start \"\" steam://rungameid/105600",
+                          "steam-id": "105600",
+                          "steam-managed": "auto"
+                        }
+                      ]
+                    }
+                    """.trimIndent()
+                )
+            )
+            server.enqueue(
+                MockResponse().setResponseCode(200).setBody(
+                    """{"activeSessions":1,"appRunning":true,"appName":"Playnite","paused":false}"""
+                )
+            )
+
+            val snap = api.getApps()
+            val playnite = snap.apps[0]
+            val terraria = snap.apps[1]
+
+            // Case-insensitive UUID matching detects Playnite as running
+            assertTrue(playnite.running)
+            assertFalse(terraria.running)
+            assertEquals("105600", terraria.steamId)
+            assertTrue(terraria.libraryManaged)
+            assertEquals(1, playnite.detached.size)
+
+            // Precheck: same app auto-resumes even when requestedResume=false
+            val sameDecision = SessionLaunchPlanner.resolvePrecheck(
+                app = playnite.copy(running = false),
+                liveSnapshot = snap,
+                requestedResume = false,
+                forceLaunch = false,
+            )
+            assertTrue(sameDecision.shouldResume)
+            assertNull(sameDecision.conflictError)
+
+            // Precheck: different app triggers conflict when another app is running
+            val conflictDecision = SessionLaunchPlanner.resolvePrecheck(
+                app = terraria,
+                liveSnapshot = snap,
+                requestedResume = false,
+                forceLaunch = false,
+            )
+            assertFalse(conflictDecision.shouldResume)
+            assertTrue(conflictDecision.conflictError?.activeAppName == "Playnite")
+
+            // Precheck: orphaned activeSessions with appRunning=false does NOT falsely block launch
+            val orphanedSnap = snap.copy(
+                apps = snap.apps.map { it.copy(running = false) },
+                runningAppId = null,
+                currentAppUuid = "",
+                sessionStatus = SessionStatus(activeSessions = 2, appRunning = false, appName = ""),
+            )
+            val orphanDecision = SessionLaunchPlanner.resolvePrecheck(
+                app = playnite.copy(running = false),
+                liveSnapshot = orphanedSnap,
+                requestedResume = false,
+                forceLaunch = false,
+            )
+            assertNull(orphanDecision.conflictError)
+            assertFalse(orphanDecision.shouldResume)
+
+            // Capability clamping: AV1 unsupported -> falls back to HEVC, HDR disabled when unsupported
+            val hostCaps = HostCapabilities.normalize(
+                RawVibepolloCapabilities(
+                    hdrPolicyAllows = false,
+                    codecs = mapOf(
+                        "h264" to RawCodecCapability(supported = true, hdr = false),
+                        "hevc" to RawCodecCapability(supported = true, hdr = true),
+                        "av1" to RawCodecCapability(supported = false, hdr = false),
+                    ),
+                    limits = RawCapabilityLimits(minBitrateKbps = 5_000, maxBitrateKbps = 80_000, maxFps = 60),
+                )
+            )
+            val clamped = SessionLaunchPlanner.clampConfigToCapabilities(
+                StreamConfig(codec = VideoCodec.AV1, hdr = true, fps = 120, bitrateKbps = 120_000),
+                hostCaps,
+            )
+            assertEquals(VideoCodec.HEVC, clamped.codec)
+            assertFalse(clamped.hdr)
+            assertEquals(60, clamped.fps)
+            assertEquals(80_000, clamped.bitrateKbps)
         } finally {
             server.shutdown()
         }

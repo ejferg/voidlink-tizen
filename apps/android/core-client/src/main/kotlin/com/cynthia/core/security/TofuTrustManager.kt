@@ -158,7 +158,7 @@ class TofuCertificateManager(
         .connectionPool(ConnectionPool(8, 5, TimeUnit.MINUTES))
         .dispatcher(Dispatcher())
         .connectTimeout(10, TimeUnit.SECONDS)
-        .readTimeout(20, TimeUnit.SECONDS)
+        .readTimeout(45, TimeUnit.SECONDS)
         .writeTimeout(20, TimeUnit.SECONDS)
         .build()
 
