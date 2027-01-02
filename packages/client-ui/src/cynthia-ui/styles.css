@@ -229,6 +229,8 @@ html.is-tizen .oneui-switch-thumb,
 html.is-tizen .oneui-slider,
 html.is-tizen .oneui-slider::-webkit-slider-thumb,
 html.is-tizen .app-card,
+html.is-tizen .quick-launch-card,
+html.is-tizen .host-switcher-pill,
 html.is-tizen .settings-category,
 html.is-tizen .setting-card,
 html.is-tv .focusable,
@@ -238,6 +240,8 @@ html.is-tv .oneui-switch-thumb,
 html.is-tv .oneui-slider,
 html.is-tv .oneui-slider::-webkit-slider-thumb,
 html.is-tv .app-card,
+html.is-tv .quick-launch-card,
+html.is-tv .host-switcher-pill,
 html.is-tv .settings-category,
 html.is-tv .setting-card {
   transition: transform 80ms ease-out, opacity 80ms ease-out, background-color 80ms ease-out, border-color 80ms ease-out;
@@ -308,13 +312,14 @@ html.is-tv .app-card[data-focused="true"] {
   overflow: hidden;
 }
 
-/* Floating Top Bar (No full-width banner) */
+/* Floating Top Bar (Streamlined Single Row — Option B) */
 .oneui-top-bar {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 20px;
-  margin-bottom: 30px;
+  margin-bottom: 28px;
+  padding: 4px 2px;
   flex: 0 0 auto;
 }
 
@@ -322,21 +327,158 @@ html.is-tv .app-card[data-focused="true"] {
 .oneui-top-right {
   display: flex;
   align-items: center;
-  gap: 14px;
+  gap: 12px;
+  min-width: 0;
+}
+
+/* Option B Adaptive Single-Pill Top-Left Host Selector */
+.host-switcher-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 54px;
+  max-width: 340px;
+  padding: 8px 16px 8px 12px;
+  border-radius: 16px;
+  background: var(--cynthia-surface-1);
+  border: 1px solid var(--cynthia-border-subtle);
+  color: var(--cynthia-pearl);
+  text-align: left;
+}
+
+.host-switcher-pill.has-multiple {
+  padding-right: 14px;
+}
+
+.host-switcher-pill:hover,
+.host-switcher-pill:focus,
+.host-switcher-pill.gamepad-focus,
+.host-switcher-pill.focused,
+.host-switcher-pill.is-focused,
+.host-switcher-pill[data-focused="true"] {
+  padding: 7px 15px 7px 11px;
+  background: var(--cynthia-surface-2);
+  border: var(--cynthia-focus-border);
+  box-shadow: var(--cynthia-focus-glow);
+  color: var(--cynthia-pearl);
+}
+
+.host-switcher-pill.has-multiple:hover,
+.host-switcher-pill.has-multiple:focus,
+.host-switcher-pill.has-multiple.gamepad-focus,
+.host-switcher-pill.has-multiple.focused,
+.host-switcher-pill.has-multiple.is-focused,
+.host-switcher-pill.has-multiple[data-focused="true"] {
+  padding-right: 13px;
+}
+
+.host-pill-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  flex: 0 0 36px;
+  border-radius: 10px;
+  background: linear-gradient(145deg, var(--cynthia-iris-hover) 0%, var(--cynthia-iris) 100%);
+  color: var(--cynthia-pearl);
+}
+
+.host-pill-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 118px;
+  max-width: 220px;
+}
+
+.host-pill-name {
+  font-family: var(--cynthia-font-heading);
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 1.15;
+  color: var(--cynthia-pearl);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.host-pill-subrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.host-pill-dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  flex: 0 0 7px;
+  border-radius: 50%;
+  background: var(--cynthia-text-muted);
+}
+
+.host-pill-dot.is-online {
+  background: var(--cynthia-online-dot);
+}
+
+.host-pill-dot.is-warning {
+  background: var(--cynthia-warning-text);
+}
+
+.host-pill-dot.is-offline {
+  background: var(--cynthia-text-muted);
+}
+
+.host-pill-subtitle {
+  font-family: var(--cynthia-font-accent);
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.2;
+  color: var(--cynthia-text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.host-pill-chevron {
+  color: var(--cynthia-periwinkle);
+  margin-left: 2px;
+}
+
+.host-switcher-empty-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  height: 46px;
+  padding: 0 16px;
+  border-radius: 16px;
+  background: var(--cynthia-surface-1);
+  border: 1px solid var(--cynthia-border-subtle);
+  color: var(--cynthia-text-secondary);
+  font-family: var(--cynthia-font-heading);
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.host-empty-icon {
+  color: var(--cynthia-periwinkle);
 }
 
 .oneui-brand-pill {
   display: inline-flex;
   align-items: center;
   gap: 12px;
-  height: 52px;
-  padding: 0 22px 0 14px;
+  height: 50px;
+  padding: 0 20px 0 14px;
   border-radius: 999px;
   background: var(--cynthia-surface-1);
   border: 1px solid var(--cynthia-border-subtle);
   color: var(--cynthia-pearl);
   font-family: var(--cynthia-font-heading);
-  font-size: 20px;
+  font-size: 19px;
   font-weight: 700;
   letter-spacing: -0.01em;
 }
@@ -351,15 +493,15 @@ html.is-tv .app-card[data-focused="true"] {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 10px;
-  height: 52px;
-  padding: 0 22px;
+  gap: 9px;
+  height: 48px;
+  padding: 0 20px;
   border-radius: 999px;
   background: var(--cynthia-surface-1);
-  border: 2px solid var(--cynthia-border-subtle);
+  border: 1px solid var(--cynthia-border-subtle);
   color: var(--cynthia-pearl);
   font-family: var(--cynthia-font-body);
-  font-size: 17px;
+  font-size: 16px;
   font-weight: 600;
 }
 
@@ -369,6 +511,7 @@ html.is-tv .app-card[data-focused="true"] {
 .oneui-pill-btn.focused,
 .oneui-pill-btn.is-focused,
 .oneui-pill-btn[data-focused="true"] {
+  padding: 0 19px;
   background: var(--cynthia-surface-2);
   border: var(--cynthia-focus-border);
   box-shadow: var(--cynthia-focus-glow);
@@ -377,7 +520,7 @@ html.is-tv .app-card[data-focused="true"] {
 
 .oneui-pill-accent {
   background: var(--cynthia-iris);
-  border: 2px solid transparent;
+  border: 1px solid rgba(139, 123, 240, 0.45);
   color: var(--cynthia-pearl);
 }
 
@@ -387,6 +530,7 @@ html.is-tv .app-card[data-focused="true"] {
 .oneui-pill-accent.focused,
 .oneui-pill-accent.is-focused,
 .oneui-pill-accent[data-focused="true"] {
+  padding: 0 19px;
   background: var(--cynthia-iris-hover);
   border: var(--cynthia-focus-border);
   box-shadow: var(--cynthia-focus-glow);
@@ -397,6 +541,15 @@ html.is-tv .app-card[data-focused="true"] {
   height: 40px;
   padding: 0 16px;
   font-size: 15px;
+}
+
+.oneui-pill-sm:hover,
+.oneui-pill-sm:focus,
+.oneui-pill-sm.gamepad-focus,
+.oneui-pill-sm.focused,
+.oneui-pill-sm.is-focused,
+.oneui-pill-sm[data-focused="true"] {
+  padding: 0 15px;
 }
 
 .ui-icon {
@@ -427,8 +580,13 @@ html.is-tv .app-card[data-focused="true"] {
   min-height: 0;
   overflow-y: auto;
   overflow-x: visible;
-  padding: 20px 20px 88px;
-  margin: -14px -18px 0;
+  padding: 12px 20px 104px;
+  margin: -8px -20px 0;
+}
+
+.home-dashboard-screen {
+  padding-top: 8px;
+  padding-bottom: 108px;
 }
 
 .section-header {
@@ -752,10 +910,10 @@ html.is-tv .app-card[data-focused="true"] {
 }
 
 .empty-host-card {
-  max-width: 560px;
-  margin: 40px auto;
+  max-width: 580px;
+  margin: 44px auto;
   padding: 40px 36px;
-  border-radius: 28px;
+  border-radius: 24px;
   background: var(--cynthia-surface-1);
   border: 1px solid var(--cynthia-border-subtle);
   text-align: center;
@@ -768,6 +926,19 @@ html.is-tv .app-card[data-focused="true"] {
 .empty-host-mark {
   width: 56px;
   height: 56px;
+}
+
+.empty-state-icon {
+  color: var(--cynthia-periwinkle);
+}
+
+.empty-state-actions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 4px;
 }
 
 .empty-host-card h2 {
@@ -784,14 +955,142 @@ html.is-tv .app-card[data-focused="true"] {
   line-height: 1.45;
 }
 
-/* 5-Column Gaming Hub Vertical Poster Grid */
+/* Adaptive Two-Tier Home Library: Quick-Launch Strip + Games Poster Grid */
+.home-adaptive-library {
+  display: flex;
+  flex-direction: column;
+}
+
+.quick-launch-strip {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  overflow-x: auto;
+  overflow-y: visible;
+  padding: 10px 14px 12px;
+  margin: -6px -14px 16px;
+}
+
+.quick-launch-card {
+  flex: 0 0 auto;
+  min-width: 176px;
+  max-width: 248px;
+  height: 68px;
+  padding: 10px 14px;
+  border-radius: 16px;
+  background: var(--cynthia-surface-1);
+  border: 1px solid var(--cynthia-border-subtle);
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  text-align: left;
+  color: var(--cynthia-pearl);
+}
+
+.quick-launch-card.is-running {
+  border-color: rgba(34, 197, 94, 0.45);
+}
+
+.quick-launch-card:hover,
+.quick-launch-card:focus,
+.quick-launch-card.gamepad-focus,
+.quick-launch-card.focused,
+.quick-launch-card.is-focused,
+.quick-launch-card[data-focused="true"] {
+  padding: 9px 13px;
+  transform: scale(1.03);
+  background: var(--cynthia-surface-2);
+  border: var(--cynthia-focus-border);
+  box-shadow: var(--cynthia-focus-glow);
+  z-index: 6;
+}
+
+.quick-launch-icon-box {
+  width: 38px;
+  height: 38px;
+  flex: 0 0 38px;
+  border-radius: 11px;
+  background: var(--cynthia-surface-2);
+  border: 1px solid var(--cynthia-border-subtle);
+  color: var(--cynthia-periwinkle);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.quick-launch-card.is-running .quick-launch-icon-box {
+  background: var(--cynthia-online-bg);
+  border-color: rgba(34, 197, 94, 0.40);
+  color: var(--cynthia-online-text);
+}
+
+.quick-launch-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.quick-launch-title {
+  font-family: var(--cynthia-font-heading);
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--cynthia-pearl);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.quick-launch-running-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-family: var(--cynthia-font-accent);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: var(--cynthia-online-text);
+}
+
+.quick-launch-running-dot {
+  width: 6px;
+  height: 6px;
+  flex: 0 0 6px;
+  border-radius: 50%;
+  background: var(--cynthia-online-dot);
+}
+
+.quick-launch-cap-tag {
+  font-family: var(--cynthia-font-accent);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: var(--cynthia-periwinkle);
+}
+
+.games-section-heading {
+  margin: 4px 0 18px;
+  font-family: var(--cynthia-font-heading);
+  font-size: 24px;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+  color: var(--cynthia-pearl);
+}
+
+/* 5-Column Gaming Hub Vertical Poster Grid (2:3 Ratio via Chromium 79-safe padding-top: 150%) */
 .applications-grid {
   display: grid;
   grid-template-columns: repeat(5, minmax(0, 1fr));
-  gap: 24px;
-  padding: 18px;
-  margin: -18px;
+  gap: 20px;
+  padding: 14px;
+  margin: -14px;
   overflow: visible;
+}
+
+.home-utilities-shelf {
+  margin-top: 0;
 }
 
 @media (max-width: 1180px) {
@@ -811,7 +1110,7 @@ html.is-tv .app-card[data-focused="true"] {
   display: flex;
   flex-direction: column;
   padding: 0;
-  border-radius: 22px;
+  border-radius: 18px;
   overflow: hidden;
   background: var(--cynthia-surface-1);
   border: 2px solid var(--cynthia-border-subtle);
@@ -827,7 +1126,7 @@ html.is-tv .app-card[data-focused="true"] {
 .app-card[data-focused="true"] {
   position: relative;
   z-index: 10;
-  transform: scale(1.035);
+  transform: scale(1.03);
   border: var(--cynthia-focus-border);
   box-shadow: var(--cynthia-focus-glow);
   background: var(--cynthia-surface-2);
@@ -836,7 +1135,7 @@ html.is-tv .app-card[data-focused="true"] {
 .app-card-artwork {
   position: relative;
   width: 100%;
-  padding-top: 128%;
+  padding-top: 150%;
   background: var(--cynthia-bg-canvas);
   overflow: hidden;
 }
@@ -937,17 +1236,17 @@ html.is-tv .app-card[data-focused="true"] {
 
 .app-running-badge {
   position: absolute;
-  top: 12px;
-  left: 12px;
+  top: 10px;
+  right: 10px;
   display: inline-flex;
   align-items: center;
-  gap: 7px;
-  padding: 5px 11px;
+  gap: 6px;
+  padding: 4px 10px;
   border-radius: 999px;
   background: rgba(13, 16, 33, 0.90);
   border: 1px solid rgba(34, 197, 94, 0.55);
   color: var(--cynthia-online-text);
-  font-size: 12px;
+  font-size: 11px;
   font-weight: 600;
   z-index: 2;
 }
@@ -1361,20 +1660,26 @@ html.is-tv .app-card[data-focused="true"] {
   transform: translateX(28px);
 }
 
-/* Compact Floating Bottom-Right Hint Capsule */
+/* Compact Floating Bottom-Right Hint Capsule (Above Modals, Hidden in Stream) */
 .oneui-hint-capsule {
   position: fixed;
   right: var(--safe-x);
-  bottom: 28px;
+  bottom: 24px;
   display: inline-flex;
   align-items: center;
-  gap: 18px;
-  padding: 10px 20px;
+  gap: 16px;
+  padding: 9px 18px;
   border-radius: 999px;
   background: var(--cynthia-surface-overlay);
   border: 1px solid var(--cynthia-border-subtle);
   box-shadow: 0 10px 28px rgba(13, 16, 33, 0.58);
-  z-index: 12;
+  pointer-events: none;
+  z-index: 96;
+}
+
+html.is-streaming #control-hints,
+.oneui-hint-capsule[hidden] {
+  display: none !important;
 }
 
 .hint-chip {
@@ -1787,16 +2092,307 @@ html.is-tv .app-card[data-focused="true"] {
 
 .modal-panel {
   width: min(640px, 92vw);
-  max-height: 88vh;
+  max-height: 86vh;
   overflow-y: auto;
   padding: 32px;
-  border-radius: 28px;
+  border-radius: 26px;
   background: var(--cynthia-surface-overlay);
   border: 1px solid var(--cynthia-border-strong);
   box-shadow: 0 28px 72px rgba(13, 16, 33, 0.80);
   display: flex;
   flex-direction: column;
-  gap: 18px;
+  gap: 16px;
+}
+
+.modal-header-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 4px 6px 2px 0;
+}
+
+.modal-header-copy {
+  min-width: 0;
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.modal-header-host {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.modal-close-pill {
+  flex: 0 0 auto;
+}
+
+/* Host Management Modals: Host Menu & Switch Gaming PC */
+.host-mgmt-modal-panel {
+  width: min(600px, 92vw);
+  padding: 30px 32px;
+}
+
+.host-menu-panel {
+  width: min(560px, 92vw);
+}
+
+.host-menu-badge {
+  width: 42px;
+  height: 42px;
+  flex: 0 0 42px;
+  border-radius: 12px;
+}
+
+.host-menu-subtitle {
+  margin: 0;
+  font-family: var(--cynthia-font-accent);
+  font-variant-numeric: tabular-nums;
+  font-size: 13px;
+  color: var(--cynthia-text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.host-menu-actions-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 4px 2px;
+}
+
+.host-menu-action-row {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 15px 18px;
+  border-radius: 16px;
+  background: var(--cynthia-surface-1);
+  border: 1px solid var(--cynthia-border-subtle);
+  color: var(--cynthia-pearl);
+  text-align: left;
+}
+
+.host-menu-action-row:hover,
+.host-menu-action-row:focus,
+.host-menu-action-row.gamepad-focus,
+.host-menu-action-row.focused,
+.host-menu-action-row.is-focused,
+.host-menu-action-row[data-focused="true"] {
+  padding: 14px 17px;
+  transform: scale(1.02);
+  background: var(--cynthia-surface-2);
+  border: var(--cynthia-focus-border);
+  box-shadow: var(--cynthia-focus-glow);
+  color: var(--cynthia-pearl);
+}
+
+.host-menu-action-row.is-danger {
+  background: var(--cynthia-danger-bg);
+  border-color: var(--cynthia-danger-border);
+  color: var(--cynthia-danger-text);
+}
+
+.host-menu-action-row.is-danger:hover,
+.host-menu-action-row.is-danger:focus,
+.host-menu-action-row.is-danger.gamepad-focus,
+.host-menu-action-row.is-danger.focused,
+.host-menu-action-row.is-danger.is-focused,
+.host-menu-action-row.is-danger[data-focused="true"] {
+  padding: 14px 17px;
+  transform: scale(1.02);
+  background: var(--cynthia-danger-active);
+  border: var(--cynthia-focus-border);
+  box-shadow: var(--cynthia-focus-glow);
+  color: var(--cynthia-pearl);
+}
+
+.host-menu-action-icon {
+  color: var(--cynthia-periwinkle);
+}
+
+.host-menu-action-row.is-danger .host-menu-action-icon {
+  color: var(--cynthia-danger-text);
+}
+
+.host-menu-action-row.is-danger:hover .host-menu-action-icon,
+.host-menu-action-row.is-danger:focus .host-menu-action-icon,
+.host-menu-action-row.is-danger.gamepad-focus .host-menu-action-icon,
+.host-menu-action-row.is-danger[data-focused="true"] .host-menu-action-icon {
+  color: var(--cynthia-pearl);
+}
+
+.host-menu-action-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.host-menu-action-title {
+  font-family: var(--cynthia-font-body);
+  font-size: 16px;
+  font-weight: 600;
+  color: inherit;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.host-menu-action-sub {
+  font-size: 13px;
+  color: var(--cynthia-text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.switch-host-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 4px 4px;
+}
+
+.switch-host-row-wrap {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.switch-host-row {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 13px 16px;
+  border-radius: 16px;
+  background: var(--cynthia-surface-1);
+  border: 1px solid var(--cynthia-border-subtle);
+  color: var(--cynthia-pearl);
+  text-align: left;
+}
+
+.switch-host-row.is-active-host {
+  background: var(--cynthia-surface-2);
+  border-color: var(--cynthia-iris);
+}
+
+.switch-host-row:hover,
+.switch-host-row:focus,
+.switch-host-row.gamepad-focus,
+.switch-host-row.focused,
+.switch-host-row.is-focused,
+.switch-host-row[data-focused="true"] {
+  padding: 12px 15px;
+  transform: scale(1.02);
+  background: var(--cynthia-surface-2);
+  border: var(--cynthia-focus-border);
+  box-shadow: var(--cynthia-focus-glow);
+}
+
+.switch-host-badge {
+  width: 38px;
+  height: 38px;
+  flex: 0 0 38px;
+  border-radius: 11px;
+  background: var(--cynthia-surface-deep);
+  color: var(--cynthia-pearl);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.switch-host-row.is-active-host .switch-host-badge {
+  background: var(--cynthia-iris);
+}
+
+.switch-host-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.switch-host-title-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.switch-host-name {
+  font-family: var(--cynthia-font-heading);
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--cynthia-pearl);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.switch-host-active-badge {
+  flex: 0 0 auto;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: var(--cynthia-iris);
+  color: var(--cynthia-pearl);
+  font-family: var(--cynthia-font-body);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.switch-host-sub-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.switch-host-subtitle {
+  font-family: var(--cynthia-font-accent);
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+  color: var(--cynthia-text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.switch-host-more-btn {
+  width: 44px;
+  height: 44px;
+  flex: 0 0 44px;
+  border-radius: 50%;
+  background: var(--cynthia-surface-1);
+  border: 1px solid var(--cynthia-border-subtle);
+  color: var(--cynthia-pearl);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.switch-host-more-btn:hover,
+.switch-host-more-btn:focus,
+.switch-host-more-btn.gamepad-focus,
+.switch-host-more-btn.focused,
+.switch-host-more-btn.is-focused,
+.switch-host-more-btn[data-focused="true"] {
+  transform: scale(1.04);
+  background: var(--cynthia-iris);
+  border: var(--cynthia-focus-border);
+  box-shadow: var(--cynthia-focus-glow);
+  color: var(--cynthia-pearl);
 }
 
 .modal-panel h2 {
@@ -2385,11 +2981,11 @@ html.is-tv .app-card[data-focused="true"] {
   color: var(--cynthia-periwinkle);
 }
 
-/* Toasts & Playback Prompt */
+/* Toasts & Playback Prompt (Bottom-Left so toasts never collide with header or bottom-right pill bar) */
 .toast-region {
   position: fixed;
-  top: 28px;
-  right: var(--safe-x);
+  left: var(--safe-x);
+  bottom: 24px;
   display: flex;
   flex-direction: column;
   gap: 10px;

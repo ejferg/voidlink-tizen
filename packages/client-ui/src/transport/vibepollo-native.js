@@ -433,6 +433,14 @@ export function createVibepolloNativeTransport(hostProfile, options) {
         paused: Boolean(isRunning && status.paused),
         remoteSession: remoteSessionType,
         virtualDisplay: Boolean(entry["virtual-display"]),
+        steamId: String(entry["steam-id"] || entry.steamId || "").trim(),
+        playniteId: String(entry["playnite-id"] || entry.playniteId || "").trim(),
+        lutrisId: String(entry["lutris-id"] || entry.lutrisId || "").trim(),
+        libraryManaged: Boolean(
+          entry["library-managed"] || entry.libraryManaged || entry["playnite-managed"]
+        ),
+        cmd: typeof entry.cmd === "string" ? entry.cmd : "",
+        detached: Array.isArray(entry.detached) ? entry.detached.slice() : [],
         coverVersion: String(coverVersion || ""),
         artworkAvailable: Boolean(uuid || entry["image-path"]),
       });
